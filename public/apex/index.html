@@ -7,7 +7,7 @@
   <meta name="theme-color" content="#0b0c0e" />
   <title>APEX HUB — 页面雏形</title>
   <link rel="icon" type="image/png" href="./assets/apex-logo-mini.png" />
-  <link rel="stylesheet" href="./style.css" />
+  <link rel="stylesheet" href="./style.css?v=20261225-2020" />
 </head>
 <body>
   <a class="skip-link" href="#main">跳至主要内容</a>
@@ -119,7 +119,7 @@
           <!-- 当前地图大卡 -->
           <article class="map-card map-card-current" aria-live="polite">
             <div class="map-bg">
-              <img id="current-map-img" src="./assets/map-worlds-edge.jpg" alt="世界邊緣地图全景" width="1280" height="400" />
+              <img id="current-map-img" src="./assets/hero-keyart.jpg" alt="Apex Legends 主视觉" width="1280" height="400" />
               <div class="map-scrim"></div>
             </div>
             <div class="map-content">
@@ -128,19 +128,19 @@
                   <span class="status-dot" aria-hidden="true"></span>
                   当前轮换
                 </span>
-                <span class="map-code mono-label" id="current-map-code">MAP // WE-01</span>
+                <span class="map-code mono-label" id="current-map-code">MAP // --</span>
               </div>
 
               <div class="map-bottom">
                 <div class="map-identity">
-                  <h3 class="map-name" id="current-map-name">世界邊緣</h3>
-                  <p class="map-en" id="current-map-en">World's Edge</p>
-                  <p class="map-note" id="current-map-note">高落差山地与冰火裂谷交界，核心交战区节奏快。</p>
+                  <h3 class="map-name" id="current-map-name">加载中…</h3>
+                  <p class="map-en" id="current-map-en">MAP ROTATION</p>
+                  <p class="map-note" id="current-map-note">正在读取实时轮换…</p>
                 </div>
 
                 <div class="timer-block">
                   <span class="timer-label" id="rotation-timer-label">剩余时间</span>
-                  <div class="timer-value mono-label" id="rotation-timer">00:42:18</div>
+                  <div class="timer-value mono-label" id="rotation-timer">--:--:--</div>
                   <div class="progress-track" aria-hidden="true">
                     <div class="progress-fill" id="rotation-progress"></div>
                   </div>
@@ -152,33 +152,23 @@
           <!-- 下一张地图 -->
           <article class="map-card map-card-next">
             <div class="map-bg">
-              <img id="next-map-img" src="./assets/map-storm-point.jpg" alt="暴風點地图全景" width="1280" height="400" />
+              <img id="next-map-img" src="./assets/hero-keyart.jpg" alt="Apex Legends 主视觉" width="1280" height="400" />
               <div class="map-scrim map-scrim-strong"></div>
             </div>
             <div class="map-content map-content-compact">
               <div class="map-top">
                 <span class="status-pill" id="rotation-next-pill">下一张</span>
-                <span class="map-code mono-label" id="next-map-window">预计 +42m 后</span>
+                <span class="map-code mono-label" id="next-map-window">加载中…</span>
               </div>
               <div class="map-next-info">
-                <h3 class="map-name-sm" id="next-map-name">暴風點</h3>
-                <p class="map-en" id="next-map-en">Storm Point</p>
-                <p class="map-next-meta" id="next-map-meta">示例持续时长：90 分钟</p>
+                <h3 class="map-name-sm" id="next-map-name">待公布</h3>
+                <p class="map-en" id="next-map-en"></p>
+                <p class="map-next-meta" id="next-map-meta"></p>
               </div>
             </div>
           </article>
         </div>
 
-        <!-- 6 图池速览切换 -->
-        <div class="map-pool">
-          <div class="subhead-row">
-            <span class="subhead-label">全图池预览（点击切换上方主图预览）</span>
-            <span class="mono-label muted">6 MAPS // OFFICIAL PANORAMA</span>
-          </div>
-          <div class="map-strip" id="map-strip" role="list" aria-label="六张大逃杀地图">
-            <!-- JS 渲染 -->
-          </div>
-        </div>
 
         <!-- 轮换数据来源说明 -->
         <details class="api-panel">
@@ -194,7 +184,7 @@
             </svg>
           </summary>
           <div class="api-body">
-            <p id="rotation-attribution">数据来源：apexlegendsstatus.com（排位交叉校验：apexranked.com）。页面经本站服务端代理 <code>/apex/api/rotation</code> 读取实时轮换并缓存，倒计时按真实起止时间戳在本地计算；接口暂不可用时自动回退示例数据并明确标注。</p>
+            <p id="rotation-attribution">数据来源：apexlegendsstatus.com（排位交叉校验：apexranked.com）。页面经本站服务端代理 <code>/apex/api/rotation</code> 读取实时轮换并缓存，倒计时按真实起止时间戳在本地计算；接口暂不可用时自动重试。</p>
             <p class="api-hint">社区非官方数据，可能与游戏内有短暂延迟，请以游戏内为准。</p>
           </div>
         </details>
@@ -676,7 +666,7 @@ node scripts/fetch-news.mjs --dry-run    # 仅测试抓取与分类，不覆盖�
     </div>
   </footer>
 
-  <script src="./app.js" defer></script>
-  <script src="./alter.js" defer></script>
+  <script src="./app.js?v=20261225-2020" defer></script>
+  <script src="./alter.js?v=20261225-2020" defer></script>
 </body>
 </html>

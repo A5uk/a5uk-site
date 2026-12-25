@@ -1,6 +1,6 @@
 /* =====================================================================
    APEX HUB — 页面雏形交互脚本（零外部依赖）
-   注：轮换优先读本站 /apex/api/rotation 实时数据，失败回退示例并标注；战绩、武器数值、POI 均为示例数据。
+   注：轮换优先读本站 /apex/api/rotation 实时数据，失败回退内置数据并自动重试；战绩、武器数值、POI 均为示例数据。
    ===================================================================== */
 
 (function () {
@@ -218,21 +218,21 @@
       next: "storm-point",
       totalSec: 5400,
       remainingSec: 2538,
-      durationLabel: "示例持续时长：90 分钟"
+      durationLabel: "持续时长：90 分钟"
     },
     ranked: {
       current: "e-district",
       next: "olympus",
       totalSec: 86400,
       remainingSec: 31820,
-      durationLabel: "示例周期：24 小时"
+      durationLabel: "周期：24 小时"
     },
     mixtape: {
       current: "kings-canyon",
       next: "broken-moon",
       totalSec: 900,
       remainingSec: 514,
-      durationLabel: "示例周期：15 分钟"
+      durationLabel: "周期：15 分钟"
     }
   };
 
@@ -611,15 +611,14 @@
   let newsSort = "heat";
   let newsSourceState = "示例数据加载中…";
   let currentMode = "br";
-  let selectedMapId = SAMPLE_ROTATIONS.br.current;
   let remainingSec = SAMPLE_ROTATIONS.br.remainingSec;
   let totalSec = SAMPLE_ROTATIONS.br.totalSec;
-  let rotationData = null; // /apex/api/rotation 真数据；null = 示例回退
+  let rotationData = null; // /apex/api/rotation 真数据；null = 未加载/回退
   let rotationStale = false;
   let rotationLoadInflight = null;
   let rotationRefreshTimer = null;
   let rotationExpiryHandledEnd = 0;
-  let isPreviewingMap = false;
+  let rotationLoadFailed = false; // 首次拉取失败才回退内置数据；加载中只显示加载态
   let catalogType = "legends";
   let catalogFilter = "all";
   let catalogQuery = "";
@@ -860,7 +859,7 @@
   }
 
   /* =====================================================================
-     02 地图轮换模块（真数据优先：./api/rotation；失败回退示例并标注）
+     02 地图轮换模块（真数据优先：./api/rotation；失败回退内置数据并重试）
      ===================================================================== */
   const ROTATION_MODE_KEYS = { br: "battle_royale", ranked: "ranked", mixtape: "mixtape" };
 
@@ -879,7 +878,7 @@
     return `${slot.startBangkok.slice(11, 16)}–${slot.endBangkok.slice(11, 16)}（曼谷）`;
   }
 
-  // 统一视图模型：真数据与示例回退同形，渲染层不用分支猜字段
+  // 统一视图模型：真数据与回退数据同形，渲染层不用分支猜字段
   function getRotationView(mode) {
     const liveMode = rotationData && rotationData.modes ? rotationData.modes[ROTATION_MODE_KEYS[mode]] : null;
     if (liveMode && liveMode.current && Number.isFinite(liveMode.current.end)) {
@@ -929,55 +928,33 @@
       pill.textContent = "当前轮换（缓存）";
       if (nextPill) nextPill.textContent = "下一张（缓存）";
       if (timerLabel) timerLabel.textContent = "剩余时间（缓存）";
+    } else if (!rotationLoadFailed) {
+      badge.textContent = "实时轮换加载中…";
+      pill.classList.remove("is-live");
+      pill.textContent = "当前轮换";
+      if (nextPill) nextPill.textContent = "下一张";
+      if (timerLabel) timerLabel.textContent = "剩余时间";
     } else {
-      badge.textContent = "示例回退 · 实时接口暂不可用";
-      pill.classList.add("is-live");
-      pill.innerHTML = '<span class="status-dot" aria-hidden="true"></span>当前轮换（示例）';
-      if (nextPill) nextPill.textContent = "下一张（示例）";
-      if (timerLabel) timerLabel.textContent = "演示剩余时间";
+      badge.textContent = "实时接口暂不可用 · 自动重试中";
+      pill.classList.remove("is-live");
+      pill.textContent = "当前轮换";
+      if (nextPill) nextPill.textContent = "下一张";
+      if (timerLabel) timerLabel.textContent = "剩余时间";
     }
   }
 
-  function renderMapStrip() {
-    const strip = $("#map-strip");
-    const view = getRotationView(currentMode);
-    strip.innerHTML = Object.values(MAPS)
-      .map((m) => {
-        const isRotCurrent = m.id === view.currentId;
-        const isSelected = m.id === selectedMapId;
-        return `
-          <button
-            type="button"
-            class="map-thumb${isSelected ? " is-selected" : ""}"
-            data-map-id="${m.id}"
-            aria-pressed="${isSelected}"
-            role="listitem"
-          >
-            <img src="${m.img}" alt="" loading="lazy" />
-            ${isRotCurrent ? '<span class="map-thumb-tag">轮换</span>' : ""}
-            <span class="map-thumb-text">${m.name}</span>
-          </button>`;
-      })
-      .join("");
-
-    $$(".map-thumb", strip).forEach((btn) => {
-      btn.addEventListener("click", () => {
-        selectedMapId = btn.dataset.mapId;
-        isPreviewingMap = selectedMapId !== view.currentId;
-        renderRotationView(isPreviewingMap);
-        renderMapStrip();
-      });
-    });
-  }
-
-  function renderRotationView(isPreviewOnly) {
+  function renderRotationView() {
     const view = getRotationView(currentMode);
     totalSec = view.totalSec;
     if (view.isLive) remainingSec = view.remainingSec;
+    if (!view.isLive && !rotationLoadFailed) {
+      // 加载中：保持中性占位，不先闪内置地图冒充当前轮换
+      renderRotationBadge(view);
+      updateTimerUI();
+      return;
+    }
     const currentMap = (view.currentId && MAPS[view.currentId]) || null;
-    const activeMap = isPreviewOnly
-      ? MAPS[selectedMapId] || currentMap
-      : currentMap || MAPS[selectedMapId];
+    const activeMap = currentMap;
     const nextMap = (view.nextId && MAPS[view.nextId]) || null;
 
     const imgEl = $("#current-map-img");
@@ -990,11 +967,7 @@
       imgEl.alt = "Apex Legends 主视觉";
       $("#current-map-code").textContent = "MAP // --";
     }
-    if (isPreviewOnly && activeMap) {
-      $("#current-map-name").textContent = activeMap.name;
-      $("#current-map-en").textContent = activeMap.en;
-      $("#current-map-note").textContent = activeMap.note;
-    } else if (view.currentSlot) {
+    if (view.currentSlot) {
       $("#current-map-name").textContent = slotDisplayName(view.currentSlot, activeMap);
       $("#current-map-en").textContent = slotDisplayEn(view.currentSlot, activeMap);
       const parentZh = view.currentSlot.parentMapZh;
@@ -1009,11 +982,6 @@
     }
 
     renderRotationBadge(view);
-    const pill = $("#rotation-status-pill");
-    if (isPreviewOnly && activeMap && activeMap.id !== view.currentId) {
-      pill.classList.remove("is-live");
-      pill.textContent = "地图预览（非当前轮换）";
-    }
 
     const nextImg = $("#next-map-img");
     if (nextMap) {
@@ -1037,6 +1005,12 @@
 
   function updateTimerUI() {
     const view = getRotationView(currentMode);
+    if (!view.isLive && !rotationLoadFailed) {
+      $("#rotation-timer").textContent = "--:--:--";
+      $("#rotation-progress").style.width = "0%";
+      $("#next-map-window").textContent = "加载中…";
+      return;
+    }
     if (view.isLive) {
       remainingSec = view.remainingSec;
       totalSec = view.totalSec;
@@ -1073,42 +1047,41 @@
     if (rotationLoadInflight) return rotationLoadInflight;
     if (window.location.protocol === "file:") {
       rotationData = null;
-      renderRotationView(isPreviewingMap);
-      renderMapStrip();
+      rotationLoadFailed = true;
+      renderRotationView();
       return null;
     }
     rotationLoadInflight = (async () => {
       try {
-        const res = await fetch("./api/rotation", { cache: "no-cache" });
+        const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+        const timeoutId = ctrl ? window.setTimeout(() => ctrl.abort(), 8000) : null;
+        let res;
+        try {
+          res = await fetch("./api/rotation", {
+            cache: "no-store",
+            signal: ctrl ? ctrl.signal : undefined,
+          });
+        } finally {
+          if (timeoutId) window.clearTimeout(timeoutId);
+        }
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const json = await res.json();
         if (!json || json.isSample !== false || !json.modes || !json.modes.battle_royale) {
           throw new Error("Invalid rotation payload");
         }
-        const prevView = getRotationView(currentMode);
         rotationData = json;
         rotationStale = Boolean(json.stale);
-        const view = getRotationView(currentMode);
-        if (!isPreviewingMap || selectedMapId === prevView.currentId) {
-          selectedMapId = view.currentId || selectedMapId;
-          isPreviewingMap = false;
-        }
-        renderRotationView(isPreviewingMap);
-        renderMapStrip();
+        rotationLoadFailed = false;
+        renderRotationView();
         scheduleRotationRefresh();
         return json;
       } catch {
-        if (!rotationData) {
-          // 首次失败：明确示例回退
-          renderRotationView(isPreviewingMap);
-          renderMapStrip();
-        } else {
-          // 已有真数据时刷新失败：保留并标过期，60 秒后重试一次
-          rotationStale = true;
-          renderRotationView(isPreviewingMap);
-          if (rotationRefreshTimer) window.clearTimeout(rotationRefreshTimer);
-          rotationRefreshTimer = window.setTimeout(() => loadRotationData(), 60_000);
-        }
+        if (!rotationData) rotationLoadFailed = true;
+        else rotationStale = true;
+        renderRotationView();
+        // 无论首次失败还是刷新失败都自动重试，不卡在回退数据上
+        if (rotationRefreshTimer) window.clearTimeout(rotationRefreshTimer);
+        rotationRefreshTimer = window.setTimeout(() => loadRotationData(), 60_000);
         return null;
       } finally {
         rotationLoadInflight = null;
@@ -1121,9 +1094,7 @@
     $$("#rotation-mode-tabs .seg-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
         currentMode = btn.dataset.mode;
-        isPreviewingMap = false;
         const view = getRotationView(currentMode);
-        selectedMapId = view.currentId || SAMPLE_ROTATIONS[currentMode].current;
         if (!view.isLive) {
           remainingSec = SAMPLE_ROTATIONS[currentMode].remainingSec;
           totalSec = SAMPLE_ROTATIONS[currentMode].totalSec;
@@ -1133,15 +1104,17 @@
           b.classList.toggle("is-active", active);
           b.setAttribute("aria-selected", String(active));
         });
-        renderRotationView(false);
-        renderMapStrip();
+        renderRotationView();
       });
     });
 
-    // 先渲染示例占位避免空白，随即拉真数据替换
-    renderRotationView(false);
-    renderMapStrip();
+    // 先显示加载态，拉到真数据再渲染；失败才回退内置数据
+    renderRotationView();
     loadRotationData();
+    // iOS Safari 后退缓存恢复时重新拉取，避免停留在旧页面状态
+    window.addEventListener("pageshow", (e) => {
+      if (e.persisted) loadRotationData();
+    });
 
     window.setInterval(() => {
       const view = getRotationView(currentMode);
