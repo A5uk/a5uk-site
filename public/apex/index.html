@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="description" content="Apex Legends 个人站子页雏形：融入传奇「变幻」(Alter) 虚空传送门漩涡视觉与查证专卡，保留新闻热点事件聚合、地图轮换占位、个人战绩框架、武器资料卡与小工具候选。" />
+  <meta name="description" content="Apex Legends 个人站子页雏形：融入传奇「变幻」(Alter) 虚空传送门漩涡视觉与查证专卡，地图轮换置于首位，保留新闻热点事件聚合、个人战绩框架、武器资料卡与小工具候选。" />
   <meta name="theme-color" content="#0b0c0e" />
   <title>APEX HUB — 页面雏形</title>
   <link rel="icon" type="image/png" href="./assets/apex-logo-mini.png" />
@@ -22,8 +22,8 @@
       </a>
 
       <nav class="site-nav" aria-label="页内导航">
-        <a href="#news" class="nav-link">热点</a>
         <a href="#rotation" class="nav-link">轮换</a>
+        <a href="#news" class="nav-link">热点</a>
         <a href="#stats" class="nav-link">战绩</a>
         <a href="#catalog" class="nav-link">资料</a>
         <a href="#tools" class="nav-link">工具</a>
@@ -87,11 +87,11 @@
             </p>
 
             <div class="hero-actions">
-              <a class="btn btn-primary" href="#news">
+              <a class="btn btn-primary" href="#rotation">
                 <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
                   <path d="M12 3c.5 3.5-1.5 5-1.5 7.5A3.5 3.5 0 0014 14c1.2 0 2.2-.6 2.8-1.5.8 1.2 1.2 2.4 1.2 3.5A6 6 0 116 16c0-3.2 2.2-5.7 3.8-7.6.8-.9 1.7-2.6 2.2-5.4z" />
                 </svg>
-                <span>查看热点事件</span>
+                <span>查看地图轮换</span>
               </a>
               <button type="button" class="btn btn-void" data-portal-jump="alter-card">
                 <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
@@ -100,12 +100,12 @@
                 </svg>
                 <span>虚空穿越：变幻档案</span>
               </button>
-              <a class="btn btn-ghost" href="#rotation">
+              <a class="btn btn-ghost" href="#news">
                 <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
                   <circle cx="12" cy="12" r="9" />
                   <path d="M12 7v5l3 2" />
                 </svg>
-                <span>地图轮换</span>
+                <span>新闻热点</span>
               </a>
             </div>
 
@@ -183,78 +183,12 @@
       <div class="hazard-rule hazard-rule-void" aria-hidden="true"></div>
     </section>
 
-    <!-- 01 新闻热点事件聚合 -->
-    <section class="section" id="news" aria-labelledby="heading-news">
+    <!-- 01 地图轮换（首位：打开主要看当前地图与倒计时） -->
+    <section class="section section-rotation-first" id="rotation" aria-labelledby="heading-rotation">
       <div class="container">
         <div class="section-head">
           <div class="section-kicker">
             <span class="section-num">01</span>
-            <span>HOT NEWS</span>
-            <span class="sample-badge" id="news-source-badge">示例数据 · 真实条目抓取于 2026-12-25</span>
-          </div>
-          <div class="section-title-row">
-            <h2 id="heading-news">新闻热点</h2>
-            <div class="segmented" role="tablist" aria-label="排序方式" id="news-sort-tabs">
-              <button type="button" class="seg-btn is-active" role="tab" aria-selected="true" data-sort="heat">按热度</button>
-              <button type="button" class="seg-btn" role="tab" aria-selected="false" data-sort="date">按时间</button>
-            </div>
-          </div>
-        </div>
-
-        <div class="news-toolbar">
-          <div class="filter-chips" id="news-filter-chips" role="group" aria-label="新闻分类筛选">
-            <!-- JS 渲染：全部 / 版本更新 / 活动 / 赛事电竞 / 社区热议 -->
-          </div>
-        </div>
-
-        <div class="news-status-row">
-          <p class="catalog-meta muted" id="news-count" aria-live="polite"></p>
-          <span class="news-data-state mono-label" id="news-data-state">正在读取 ./news.json…</span>
-        </div>
-
-        <div class="news-grid" id="news-grid">
-          <!-- JS 渲染 -->
-        </div>
-
-        <div class="empty-state" id="news-empty" hidden>
-          <p>当前分类下暂无热点条目。</p>
-          <button type="button" class="btn btn-outline-sm" id="news-reset">查看全部</button>
-        </div>
-
-        <details class="api-panel">
-          <summary class="api-summary">
-            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M4 6h16M4 12h16M4 18h10" />
-            </svg>
-            <span>来源组合与静态更新说明（news.json / scripts/fetch-news.mjs）</span>
-            <svg class="icon chevron" viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M6 9l6 6 6-6" />
-            </svg>
-          </summary>
-          <div class="api-body">
-            <p>
-              定位为<strong>热点事件聚合</strong>而非单一官方公告栏：覆盖版本更新、活动、赛事电竞与社区热议，每条标注来源并跳转原文，不转载全文、不盗图。
-              页面优先读取同目录静态 <code>./news.json</code>；若读取失败或直接以 <code>file://</code> 打开，则自动回退到 <code>app.js</code> 内嵌的同一份示例数据。
-            </p>
-            <pre class="code-block"><code>// 推荐自动主源：Steam ISteamNews API（公开免 Key，零依赖脚本原子写入）
-node scripts/fetch-news.mjs              # 写 public/apex/news.json（失败保留旧文件）
-node scripts/fetch-news.mjs --dry-run    # 仅测试抓取与分类，不覆盖文件</code></pre>
-            <p class="api-hint">完整来源评估、推荐组合（Steam 自动主源 + EA/ALGS 人工补充 + Reddit 二期 + X/小黑盒/B站外链）与热度算法详见根目录 <code>新闻来源评估.md</code>。</p>
-          </div>
-        </details>
-      </div>
-    </section>
-
-    <div class="rift-seam" aria-hidden="true">
-      <span class="rift-seam-node"></span>
-    </div>
-
-    <!-- 02 地图轮换占位 -->
-    <section class="section section-alt" id="rotation" aria-labelledby="heading-rotation">
-      <div class="container">
-        <div class="section-head">
-          <div class="section-kicker">
-            <span class="section-num">02</span>
             <span>MAP ROTATION</span>
             <span class="sample-badge">示例数据</span>
           </div>
@@ -359,6 +293,72 @@ node scripts/fetch-news.mjs --dry-run    # 仅测试抓取与分类，不覆盖�
   "control":      { "current": { "map": "...", "duration": 900 }, "next": { "map": "..." } }
 }</code></pre>
             <p class="api-hint">当前演示倒计时仅在浏览器本地递减，刷新即重置；接入真实 JSON 后可自动替换为真实 UTC 时间戳倒计时。</p>
+          </div>
+        </details>
+      </div>
+    </section>
+
+    <div class="rift-seam" aria-hidden="true">
+      <span class="rift-seam-node"></span>
+    </div>
+
+    <!-- 02 新闻热点事件聚合 -->
+    <section class="section section-alt" id="news" aria-labelledby="heading-news">
+      <div class="container">
+        <div class="section-head">
+          <div class="section-kicker">
+            <span class="section-num">02</span>
+            <span>HOT NEWS</span>
+            <span class="sample-badge" id="news-source-badge">示例数据 · 真实条目抓取于 2026-12-25</span>
+          </div>
+          <div class="section-title-row">
+            <h2 id="heading-news">新闻热点</h2>
+            <div class="segmented" role="tablist" aria-label="排序方式" id="news-sort-tabs">
+              <button type="button" class="seg-btn is-active" role="tab" aria-selected="true" data-sort="heat">按热度</button>
+              <button type="button" class="seg-btn" role="tab" aria-selected="false" data-sort="date">按时间</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="news-toolbar">
+          <div class="filter-chips" id="news-filter-chips" role="group" aria-label="新闻分类筛选">
+            <!-- JS 渲染：全部 / 版本更新 / 活动 / 赛事电竞 / 社区热议 -->
+          </div>
+        </div>
+
+        <div class="news-status-row">
+          <p class="catalog-meta muted" id="news-count" aria-live="polite"></p>
+          <span class="news-data-state mono-label" id="news-data-state">正在读取 ./news.json…</span>
+        </div>
+
+        <div class="news-grid" id="news-grid">
+          <!-- JS 渲染 -->
+        </div>
+
+        <div class="empty-state" id="news-empty" hidden>
+          <p>当前分类下暂无热点条目。</p>
+          <button type="button" class="btn btn-outline-sm" id="news-reset">查看全部</button>
+        </div>
+
+        <details class="api-panel">
+          <summary class="api-summary">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M4 6h16M4 12h16M4 18h10" />
+            </svg>
+            <span>来源组合与静态更新说明（news.json / scripts/fetch-news.mjs）</span>
+            <svg class="icon chevron" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M6 9l6 6 6-6" />
+            </svg>
+          </summary>
+          <div class="api-body">
+            <p>
+              定位为<strong>热点事件聚合</strong>而非单一官方公告栏：覆盖版本更新、活动、赛事电竞与社区热议，每条标注来源并跳转原文，不转载全文、不盗图。
+              页面优先读取同目录静态 <code>./news.json</code>；若读取失败或直接以 <code>file://</code> 打开，则自动回退到 <code>app.js</code> 内嵌的同一份示例数据。
+            </p>
+            <pre class="code-block"><code>// 推荐自动主源：Steam ISteamNews API（公开免 Key，零依赖脚本原子写入）
+node scripts/fetch-news.mjs              # 写 public/apex/news.json（失败保留旧文件）
+node scripts/fetch-news.mjs --dry-run    # 仅测试抓取与分类，不覆盖文件</code></pre>
+            <p class="api-hint">完整来源评估、推荐组合（Steam 自动主源 + EA/ALGS 人工补充 + Reddit 二期 + X/小黑盒/B站外链）与热度算法详见根目录 <code>新闻来源评估.md</code>。</p>
           </div>
         </details>
       </div>

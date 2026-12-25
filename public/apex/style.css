@@ -908,7 +908,7 @@ code {
   transform: translateX(2px);
 }
 
-/* ---------- 02 地图轮换 ---------- */
+/* ---------- 01 地图轮换 ---------- */
 .rotation-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.75fr) minmax(260px, 0.95fr);
@@ -3294,4 +3294,74 @@ body[data-fx="reduced"] .portal-warp,
 body[data-fx="reduced"] .rift-scroll-progress,
 body[data-fx="reduced"] .alter-echo {
   display: none;
+}
+
+/* ---------- 01 地图轮换首位突出（打开主要看当前地图 + 倒计时） ---------- */
+.section-rotation-first {
+  padding-top: 40px;
+}
+
+.section-rotation-first .rotation-grid {
+  grid-template-columns: minmax(0, 1.9fr) minmax(260px, 0.85fr);
+}
+
+.section-rotation-first .map-card-current,
+.section-rotation-first .map-card-current .map-content {
+  min-height: 360px;
+}
+
+.section-rotation-first .map-card-next,
+.section-rotation-first .map-card-next .map-content {
+  min-height: 360px;
+}
+
+.section-rotation-first .map-name {
+  font-size: clamp(2.25rem, 4.2vw, 3.25rem);
+}
+
+.section-rotation-first .timer-block {
+  min-width: 232px;
+  padding: 14px 18px;
+  border-left-width: 4px;
+}
+
+.section-rotation-first .timer-label {
+  font-size: 0.8rem;
+  letter-spacing: 0.08em;
+}
+
+.section-rotation-first .timer-value {
+  font-size: 2.6rem;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+}
+
+.section-rotation-first .progress-track {
+  height: 6px;
+}
+
+@media (max-width: 1024px) {
+  .section-rotation-first .rotation-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .section-rotation-first .map-card-next,
+  .section-rotation-first .map-card-next .map-content {
+    min-height: 170px;
+  }
+}
+
+@media (max-width: 768px) {
+  .section-rotation-first {
+    padding-top: 32px;
+  }
+
+  .section-rotation-first .map-card-current,
+  .section-rotation-first .map-card-current .map-content {
+    min-height: 300px;
+  }
+
+  .section-rotation-first .timer-value {
+    font-size: 2.2rem;
+  }
 }
