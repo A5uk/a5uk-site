@@ -397,6 +397,7 @@
     ui.vLogAge.className = 'stat-v';
     setStatState(ui.statLogAge, '');
     ui.vLogTime.textContent = '--';
+    ui.vLogTime.title = '';
     ui.vMem.textContent = '--';
     ui.vMode.textContent = '模式：--';
     ui.vPending.textContent = '待执行：无';
@@ -658,7 +659,9 @@
     ui.vLogAge.textContent = typeof st.log_age_sec === 'number' && st.log_age_sec >= 0 ? fmtDur(st.log_age_sec) : '--';
     ui.vLogAge.className = `stat-v ${st.stalled ? 'bad' : ''}`;
     setStatState(ui.statLogAge, st.stalled ? 'bad' : '');
-    ui.vLogTime.textContent = st.log_updated_at ? `更新于 ${st.log_updated_at}` : '无时间戳';
+    const logTimeText = st.log_updated_at ? `更新于 ${st.log_updated_at}` : '无时间戳';
+    ui.vLogTime.textContent = logTimeText;
+    ui.vLogTime.title = st.log_updated_at ? logTimeText : '';
 
     const aalcMb = typeof st.aalc_mem_mb === 'number' ? st.aalc_mem_mb : 0;
     const gameMb = typeof st.game_mem_mb === 'number' ? st.game_mem_mb : 0;
@@ -882,6 +885,7 @@
       prevBlobUrl = url;
       const img = document.createElement('img');
       img.alt = '远程桌面最新截图';
+      img.decoding = 'async';
       img.addEventListener('load', () => {
         img.classList.add('is-loaded');
       }, { once: true });
@@ -1046,7 +1050,7 @@
     }
   });
 
-  window.addEventListener('beforeunload', () => {
+  window.addEventListener('pagehide', () => {
     cancelShotCollapse();
     revokeBlobUrl();
   });

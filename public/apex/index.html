@@ -3,13 +3,14 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="color-scheme" content="dark" />
   <meta name="description" content="Apex Legends 个人站子页：地图轮换置于首位，含新闻热点事件聚合、个人战绩框架、传奇「變幻」(Alter) 查证专卡、武器资料卡与小工具候选。" />
   <meta name="theme-color" content="#0b0c0e" />
   <title>APEX HUB — 页面雏形</title>
   <link rel="icon" type="image/png" href="./assets/apex-logo-mini.png" />
-  <link rel="stylesheet" href="./style.css?v=20261225-2220" />
+  <link rel="stylesheet" href="./style.css?v=20261225-2230" />
 </head>
-<body>
+<body data-theme="apex">
   <a class="skip-link" href="#main">跳至主要内容</a>
 
   <!-- 顶部导航 -->
@@ -29,7 +30,7 @@
         <a href="#tools" class="nav-link">工具</a>
       </nav>
 
-      <a class="back-home" href="../" title="返回个人站首页（挂到 /apex/ 后生效）">
+      <a class="back-home" href="../" aria-label="返回个人站首页" title="返回个人站首页">
         <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
           <path d="M15 18l-6-6 6-6" />
         </svg>
@@ -49,7 +50,7 @@
     <!-- Hero 首屏：白红 logo + 三个入口按钮（變幻立绘舞台已按用户要求移除，专卡在资料区） -->
     <section class="hero" aria-label="页面概览">
       <div class="hero-media" aria-hidden="true">
-        <img src="./assets/hero-keyart.jpg" alt="" width="1600" height="900" decoding="async" />
+        <img src="./assets/hero-keyart.jpg" alt="" width="1600" height="900" fetchpriority="high" decoding="async" />
         <div class="hero-scrim"></div>
       </div>
 
@@ -117,7 +118,7 @@
           <!-- 当前地图大卡 -->
           <article class="map-card map-card-current" aria-live="polite">
             <div class="map-bg">
-              <img id="current-map-img" src="./assets/hero-keyart.jpg" alt="Apex Legends 主视觉" width="1280" height="400" />
+              <img id="current-map-img" src="./assets/hero-keyart.jpg" alt="Apex Legends 主视觉" width="1280" height="400" decoding="async" />
               <div class="map-scrim"></div>
             </div>
             <div class="map-content">
@@ -150,7 +151,7 @@
           <!-- 下一张地图 -->
           <article class="map-card map-card-next">
             <div class="map-bg">
-              <img id="next-map-img" src="./assets/hero-keyart.jpg" alt="Apex Legends 主视觉" width="1280" height="400" />
+              <img id="next-map-img" src="./assets/hero-keyart.jpg" alt="Apex Legends 主视觉" width="1280" height="400" decoding="async" />
               <div class="map-scrim map-scrim-strong"></div>
             </div>
             <div class="map-content map-content-compact">
@@ -645,7 +646,7 @@ node scripts/fetch-news.mjs --dry-run    # 仅测试抓取与分类，不覆盖�
   <footer class="site-footer">
     <div class="container footer-inner">
       <div class="footer-brand">
-        <img class="footer-mark" src="./assets/apex-logo-mini.png" alt="Apex Legends 图标" width="24" height="24" />
+        <img class="footer-mark" src="./assets/apex-logo-mini.png" alt="Apex Legends 图标" width="24" height="24" loading="lazy" decoding="async" />
         <div>
           <strong>APEX HUB 页面雏形</strong>
           <p class="muted">个人站非商用静态原型 · 热点为 2026-12-25 核实之示例摘要，轮换为实时数据（来源 apexlegendsstatus.com），战绩/武器数值均为示例数据。</p>
@@ -680,7 +681,7 @@ node scripts/fetch-news.mjs --dry-run    # 仅测试抓取与分类，不覆盖�
     </svg>
   </button>
 
-  <script src="./app.js?v=20261225-2035" defer></script>
-  <script src="./alter.js?v=20261225-2030" defer></script>
+  <script src="./app.js?v=20261225-2230" defer></script>
+  <script src="./alter.js?v=20261225-2230" defer></script>
 </body>
 </html>

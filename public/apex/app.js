@@ -7,7 +7,24 @@
   "use strict";
 
   const STORAGE_KEY = "apex_hub_demo_stats_v1";
-  const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const CONFIRM_HOLD_MS = 1100;
+  const isReducedMotion = () =>
+    Boolean(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+  const confirmTimers = new WeakMap();
+
+  function flashConfirm(btn) {
+    if (!btn) return;
+    const prev = confirmTimers.get(btn);
+    if (prev) window.clearTimeout(prev);
+    btn.classList.add("is-confirmed");
+    confirmTimers.set(
+      btn,
+      window.setTimeout(() => {
+        btn.classList.remove("is-confirmed");
+        confirmTimers.delete(btn);
+      }, CONFIRM_HOLD_MS)
+    );
+  }
 
   /* ---------- 新闻分类元数据与示例回退数据（与 ./news.json 保持一致） ---------- */
   const NEWS_CATEGORIES = {
@@ -697,11 +714,10 @@
     }, {});
 
     const chips = [
-      { key: "all", label: "全部", color: "var(--red-bright)", count: allItems.length },
+      { key: "all", label: "全部", count: allItems.length },
       ...Object.entries(NEWS_CATEGORIES).map(([key, meta]) => ({
         key,
         label: meta.label,
-        color: meta.color,
         count: counts[key] || 0
       }))
     ];
@@ -713,7 +729,7 @@
             type="button"
             class="chip${newsCategory === c.key ? " is-active" : ""}"
             data-news-cat="${c.key}"
-            style="--chip-accent:${c.color}"
+            data-accent="${c.key}"
             aria-pressed="${newsCategory === c.key}"
           ><span>${escapeHtml(c.label)}</span><span class="mono-label muted">(${c.count})</span></button>`
       )
@@ -762,7 +778,7 @@
         ).join("");
 
         return `
-          <article class="news-card" style="--news-accent:${catMeta.color}">
+          <article class="news-card" data-accent="${escapeHtml(item.category)}">
             <div class="news-card-head">
               <span class="news-cat"><span class="news-cat-dot" aria-hidden="true"></span>${escapeHtml(item.categoryLabel || catMeta.label)}</span>
               <time class="news-date mono-label" datetime="${escapeHtml(item.date)}">${escapeHtml(item.date)}</time>
@@ -1007,7 +1023,7 @@
     const view = getRotationView(currentMode);
     if (!view.isLive && !rotationLoadFailed) {
       $("#rotation-timer").textContent = "--:--:--";
-      $("#rotation-progress").style.width = "0%";
+      $("#rotation-progress").style.transform = "scaleX(0)";
       $("#next-map-window").textContent = "加载中…";
       return;
     }
@@ -1016,8 +1032,8 @@
       totalSec = view.totalSec;
     }
     $("#rotation-timer").textContent = formatDuration(remainingSec);
-    const pct = totalSec > 0 ? Math.min(100, Math.max(0, ((totalSec - remainingSec) / totalSec) * 100)) : 0;
-    $("#rotation-progress").style.width = `${pct.toFixed(1)}%`;
+    const ratio = totalSec > 0 ? Math.min(1, Math.max(0, (totalSec - remainingSec) / totalSec)) : 0;
+    $("#rotation-progress").style.transform = `scaleX(${ratio.toFixed(4)})`;
     const minsLeft = Math.max(0, Math.ceil(remainingSec / 60));
     $("#next-map-window").textContent = remainingSec <= 0
       ? "即将换图…"
@@ -1117,6 +1133,7 @@
     });
 
     window.setInterval(() => {
+      if (document.hidden) return;
       const view = getRotationView(currentMode);
       if (!view.isLive && remainingSec > 0) {
         remainingSec -= 1;
@@ -1125,6 +1142,10 @@
       }
       updateTimerUI();
     }, 1000);
+
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) updateTimerUI();
+    });
   }
 
   /* =====================================================================
@@ -1190,7 +1211,7 @@
       if (!leg) return "";
       const role = ROLES[leg.role];
       return `
-        <article class="main-card" style="--card-accent:${role.color}">
+        <article class="main-card" data-accent="${leg.role}">
           <div class="role-emblem" aria-hidden="true">
             <svg viewBox="0 0 24 24">${role.svg}</svg>
           </div>
@@ -1228,7 +1249,7 @@
       const expanded = toggleBtn.getAttribute("aria-expanded") === "true";
       toggleBtn.setAttribute("aria-expanded", String(!expanded));
       editorPanel.hidden = expanded;
-      if (!expanded && !reducedMotion) {
+      if (!expanded && !isReducedMotion()) {
         editorPanel.scrollIntoView({ behavior: "smooth", block: "nearest" });
       }
     });
@@ -1247,6 +1268,7 @@
         isCustom: true
       });
       renderStats();
+      flashConfirm(e.currentTarget.querySelector('button[type="submit"]'));
       $("#lookup-feedback").textContent = "已更新本地试填数据（仅保存在你的浏览器）。";
     });
 
@@ -1264,11 +1286,10 @@
     const wrap = $("#filter-chips");
     if (catalogType === "legends") {
       const items = [
-        { key: "all", label: "全部", accent: "var(--red-bright)", icon: "" },
+        { key: "all", label: "全部", icon: "" },
         ...Object.entries(ROLES).map(([key, r]) => ({
           key,
           label: r.label,
-          accent: r.color,
           icon: `<svg viewBox="0 0 24 24" aria-hidden="true">${r.svg}</svg>`
         }))
       ];
@@ -1279,18 +1300,17 @@
             type="button"
             class="chip${catalogFilter === i.key ? " is-active" : ""}"
             data-filter="${i.key}"
-            style="--chip-accent:${i.accent}"
+            data-accent="${i.key}"
             aria-pressed="${catalogFilter === i.key}"
           >${i.icon}<span>${i.label}</span></button>`
         )
         .join("");
     } else {
       const items = [
-        { key: "all", label: "全部", accent: "var(--red-bright)", swatch: false },
+        { key: "all", label: "全部", swatch: false },
         ...Object.entries(AMMO).map(([key, a]) => ({
           key,
           label: a.label,
-          accent: a.color,
           swatch: true
         }))
       ];
@@ -1301,7 +1321,7 @@
             type="button"
             class="chip${catalogFilter === i.key ? " is-active" : ""}"
             data-filter="${i.key}"
-            style="--chip-accent:${i.accent}"
+            data-accent="${i.key}"
             aria-pressed="${catalogFilter === i.key}"
           >${i.swatch ? '<span class="ammo-swatch" aria-hidden="true"></span>' : ""}<span>${i.label}</span></button>`
         )
@@ -1357,24 +1377,6 @@
     visual.append(miniBg, miniRingA, miniRingB);
 
     const fig = el("div", "alter-card-figure");
-    const echoC = el("img", "alter-echo alter-echo-cyan");
-    echoC.src = "./assets/alter-portrait.png";
-    echoC.alt = "";
-    echoC.width = 540;
-    echoC.height = 604;
-    echoC.loading = "lazy";
-    echoC.decoding = "async";
-    echoC.setAttribute("aria-hidden", "true");
-
-    const echoV = el("img", "alter-echo alter-echo-violet");
-    echoV.src = "./assets/alter-portrait.png";
-    echoV.alt = "";
-    echoV.width = 540;
-    echoV.height = 604;
-    echoV.loading = "lazy";
-    echoV.decoding = "async";
-    echoV.setAttribute("aria-hidden", "true");
-
     const mainImg = el("img", "alter-card-img");
     mainImg.src = "./assets/alter-portrait.png";
     mainImg.alt = "Apex 传奇「變幻」(Alter) 官方立绘";
@@ -1383,7 +1385,7 @@
     mainImg.loading = "lazy";
     mainImg.decoding = "async";
 
-    fig.append(echoC, echoV, mainImg);
+    fig.append(mainImg);
     visual.appendChild(fig);
 
     const badgeTop = el("span", "alter-card-code mono-label", `${l.no} // ${l.en.toUpperCase()}`);
@@ -1485,7 +1487,7 @@
         .map((l) => {
           const r = ROLES[l.role];
           return `
-            <button type="button" class="entity-card" data-kind="legend" data-id="${l.id}" style="--card-accent:${r.color}">
+            <button type="button" class="entity-card" data-kind="legend" data-id="${l.id}" data-accent="${l.role}">
               <div class="entity-visual">
                 <span class="entity-num">${l.no}</span>
                 <svg class="legend-glyph" viewBox="0 0 24 24" aria-hidden="true">${r.svg}</svg>
@@ -1521,7 +1523,7 @@
         .map((w) => {
           const a = AMMO[w.ammo];
           return `
-            <button type="button" class="entity-card" data-kind="weapon" data-id="${w.id}" style="--card-accent:${a.color}">
+            <button type="button" class="entity-card" data-kind="weapon" data-id="${w.id}" data-accent="${w.ammo}">
               <div class="entity-visual">
                 <span class="entity-num">${w.no}</span>
                 <svg class="weapon-sketch" viewBox="0 0 200 68" aria-hidden="true">${WEAPON_SKETCHES[w.sketch]}</svg>
@@ -1758,7 +1760,8 @@
     evaluateSquad();
 
     let lastPoi = "";
-    $("#roll-drop-btn").addEventListener("click", () => {
+    const rollBtn = $("#roll-drop-btn");
+    rollBtn.addEventListener("click", () => {
       const mapId = $("#drop-map-select").value;
       const map = MAPS[mapId] || MAPS["worlds-edge"];
       const candidates = map.pois.filter((p) => p !== lastPoi);
@@ -1767,6 +1770,7 @@
       const rule = DROP_RULES[Math.floor(Math.random() * DROP_RULES.length)];
       $("#drop-poi").textContent = `${map.name} · ${poi}`;
       $("#drop-rule").textContent = rule;
+      flashConfirm(rollBtn);
     });
   }
 
@@ -1818,7 +1822,12 @@
         entries.forEach((entry) => {
           if (!entry.isIntersecting) return;
           const id = `#${entry.target.id}`;
-          links.forEach((a) => a.classList.toggle("is-current", a.getAttribute("href") === id));
+          links.forEach((a) => {
+            const active = a.getAttribute("href") === id;
+            a.classList.toggle("is-current", active);
+            if (active) a.setAttribute("aria-current", "location");
+            else a.removeAttribute("aria-current");
+          });
         });
       },
       { rootMargin: "-25% 0px -65% 0px", threshold: 0 }
