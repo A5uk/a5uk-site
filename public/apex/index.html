@@ -64,27 +64,10 @@
       <div class="container hero-inner">
         <div class="hero-grid">
           <div class="hero-copy">
-            <div class="proto-banner">
-              <span class="hazard-chip" aria-hidden="true"></span>
-              <span class="mono-label">PROTOTYPE v0.2 // 变幻(ALTER) 虚空主题融入</span>
-            </div>
-
-            <h1 class="hero-title">
+            <h1 class="hero-title" aria-label="Apex Legends">
               <span>APEX</span>
               <span class="accent-red">LEGENDS</span>
-              <span class="hero-void-tag">
-                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-                  <polygon points="12 2 20 12 12 22 4 12" />
-                  <circle cx="12" cy="12" r="3" />
-                </svg>
-                <span>× 变幻 ALTER · 虚空突破者</span>
-              </span>
-              <span class="hero-subline">个人情报与小工具页雏形</span>
             </h1>
-
-            <p class="hero-desc">
-              面向个人站 <code>/apex/</code> 的红黑竞技单页原型，融入第 21 赛季游击传奇<strong>「变幻」(Alter)</strong> 的虚空紫/青裂隙能量、传送门漩涡与查证技能专卡。热点条目抓取于 <strong>2026-12-25</strong>（示例摘要），其余轮换/战绩/武器数值均为<strong>示例占位</strong>。
-            </p>
 
             <div class="hero-actions">
               <a class="btn btn-primary" href="#rotation">
@@ -109,29 +92,10 @@
               </a>
             </div>
 
-            <dl class="hero-meta">
-              <div>
-                <dt>数据状态</dt>
-                <dd>变幻资料已查证 / 其余示例</dd>
-              </div>
-              <div>
-                <dt>外部依赖</dt>
-                <dd>0（纯本地资源）</dd>
-              </div>
-              <div>
-                <dt>挂接路径</dt>
-                <dd><code>/apex/</code></dd>
-              </div>
-              <div class="hero-meta-fx">
-                <dt>视觉性能</dt>
-                <dd>
-                  <button type="button" class="fx-toggle-btn" id="fx-toggle-btn" aria-pressed="false">
-                    <span class="fx-dot" aria-hidden="true"></span>
-                    <span id="fx-toggle-label">完整动效</span>
-                  </button>
-                </dd>
-              </div>
-            </dl>
+            <button type="button" class="fx-toggle-btn hero-fx-toggle" id="fx-toggle-btn" aria-pressed="false" aria-label="切换动效">
+              <span class="fx-dot" aria-hidden="true"></span>
+              <span id="fx-toggle-label">完整动效</span>
+            </button>
           </div>
 
           <!-- 右侧：变幻(Alter) 虚空传送门漩涡舞台（Canvas 2D + SVG 裂隙环 + 相位残影） -->
