@@ -192,13 +192,35 @@ code {
   white-space: nowrap;
 }
 
+/* Skip link: visually hidden until keyboard focus (clip pattern, not just
+   off-screen transform, so it can never peek into the layout). */
 .skip-link {
   position: fixed;
   top: calc(8px + var(--safe-top));
   left: calc(10px + var(--safe-left));
   z-index: 20;
-  padding: 10px 14px;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+.skip-link:focus,
+.skip-link:focus-visible {
+  width: auto;
+  height: auto;
   min-height: 44px;
+  padding: 10px 14px;
+  margin: 0;
+  overflow: visible;
+  clip: auto;
+  clip-path: none;
+  white-space: normal;
   display: inline-flex;
   align-items: center;
   border-radius: var(--radius-control);
@@ -207,12 +229,6 @@ code {
   color: var(--accent-bright);
   font-family: var(--font-mono);
   font-size: 12px;
-  transform: translateY(-160%);
-  transition: transform var(--dur-hover) var(--ease-out);
-}
-
-.skip-link:focus-visible {
-  transform: translateY(0);
   outline: 2px solid var(--skip-outline);
   outline-offset: 2px;
 }
