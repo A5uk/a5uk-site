@@ -2955,3 +2955,76 @@ body[data-fx="reduced"] .alter-echo {
     font-size: 2.2rem;
   }
 }
+
+/* ---------- 悬浮回到顶部 ---------- */
+.back-to-top {
+  position: fixed;
+  right: calc(18px + var(--safe-right));
+  bottom: calc(18px + var(--safe-bottom));
+  z-index: 60;
+  width: 48px;
+  height: 48px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid var(--line-strong);
+  background: rgba(20, 22, 28, 0.94);
+  color: var(--text);
+  cursor: pointer;
+  clip-path: var(--chamfer-sm);
+  box-shadow: inset 3px 0 0 var(--red), 0 10px 28px rgba(0, 0, 0, 0.42);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translateY(10px);
+  transition:
+    opacity var(--dur-enter) var(--ease-out),
+    transform var(--dur-enter) var(--ease-out),
+    visibility 0s linear var(--dur-enter),
+    background-color var(--dur-hover) ease,
+    border-color var(--dur-hover) ease,
+    color var(--dur-hover) ease;
+}
+
+.back-to-top .icon {
+  width: 22px;
+  height: 22px;
+  stroke-width: 2;
+}
+
+.back-to-top.is-visible {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transform: translateY(0);
+  transition-delay: 0s;
+}
+
+.back-to-top:active {
+  transform: translateY(1px);
+}
+
+.back-to-top:focus-visible {
+  outline: none;
+  border-color: var(--text);
+  background: var(--red);
+  color: #fff;
+  box-shadow: inset 0 0 0 2px var(--text), 0 10px 28px rgba(0, 0, 0, 0.42);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .back-to-top:hover {
+    border-color: var(--red-bright);
+    background: var(--red);
+    color: #fff;
+  }
+}
+
+@media (max-width: 680px) {
+  .back-to-top {
+    right: calc(14px + var(--safe-right));
+    bottom: calc(16px + var(--safe-bottom));
+    width: 46px;
+    height: 46px;
+  }
+}

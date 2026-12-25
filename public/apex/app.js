@@ -1770,6 +1770,41 @@
     });
   }
 
+  /* ---------- 悬浮回到顶部：滚动超过一屏才出现 ---------- */
+  function initBackToTop() {
+    const button = $("#back-to-top");
+    if (!button) return;
+
+    let ticking = false;
+
+    const updateVisibility = () => {
+      ticking = false;
+      const shouldShow = window.scrollY > window.innerHeight;
+      if (button.classList.contains("is-visible") === shouldShow) return;
+      button.classList.toggle("is-visible", shouldShow);
+      button.setAttribute("aria-hidden", String(!shouldShow));
+      button.tabIndex = shouldShow ? 0 : -1;
+      if (!shouldShow && document.activeElement === button) button.blur();
+    };
+
+    const requestUpdate = () => {
+      if (ticking) return;
+      ticking = true;
+      window.requestAnimationFrame(updateVisibility);
+    };
+
+    window.addEventListener("scroll", requestUpdate, { passive: true });
+    window.addEventListener("resize", requestUpdate, { passive: true });
+    window.addEventListener("orientationchange", requestUpdate, { passive: true });
+
+    button.addEventListener("click", () => {
+      const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      window.scrollTo({ top: 0, behavior: reduceMotion ? "auto" : "smooth" });
+    });
+
+    updateVisibility();
+  }
+
   /* ---------- 导航当前区块高亮 ---------- */
   function initScrollSpy() {
     const links = $$(".site-nav .nav-link");
@@ -1797,5 +1832,6 @@
   initStats();
   initCatalog();
   initTools();
+  initBackToTop();
   initScrollSpy();
 })();

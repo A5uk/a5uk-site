@@ -7,7 +7,7 @@
   <meta name="theme-color" content="#0b0c0e" />
   <title>APEX HUB — 页面雏形</title>
   <link rel="icon" type="image/png" href="./assets/apex-logo-mini.png" />
-  <link rel="stylesheet" href="./style.css?v=20261225-2030" />
+  <link rel="stylesheet" href="./style.css?v=20261225-2035" />
 </head>
 <body>
   <a class="skip-link" href="#main">跳至主要内容</a>
@@ -664,7 +664,23 @@ node scripts/fetch-news.mjs --dry-run    # 仅测试抓取与分类，不覆盖�
     </div>
   </footer>
 
-  <script src="./app.js?v=20261225-2020" defer></script>
+  <!-- 悬浮回顶：滚动超过一屏后由 app.js 显示 -->
+  <button
+    type="button"
+    class="back-to-top"
+    id="back-to-top"
+    aria-label="回到顶部"
+    title="回到顶部"
+    aria-hidden="true"
+    tabindex="-1"
+  >
+    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M5 14l7-7 7 7" />
+      <path d="M5 20h14" />
+    </svg>
+  </button>
+
+  <script src="./app.js?v=20261225-2035" defer></script>
   <script src="./alter.js?v=20261225-2030" defer></script>
 </body>
 </html>
