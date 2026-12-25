@@ -1,6 +1,6 @@
 /* =====================================================================
    APEX HUB — 页面雏形交互脚本（零外部依赖）
-   注：全部轮换、战绩、武器数值、POI 均为示例数据，明确标注，不冒充实时数据。
+   注：轮换优先读本站 /apex/api/rotation 实时数据，失败回退示例并标注；战绩、武器数值、POI 均为示例数据。
    ===================================================================== */
 
 (function () {
@@ -120,7 +120,7 @@
         originalTitle: "",
         source: "EA 官方",
         sourceType: "official-ea",
-        summary: "经典限时模式在节日版世界边缘返场，三支小队围绕行驶列车展开争夺战，并提供 5 套预设武器配装供玩家轮换上手。",
+        summary: "经典限时模式在节日版世界邊緣返场，三支小队围绕行驶列车展开争夺战，并提供 5 套预设武器配装供玩家轮换上手。",
         heat: 76,
         url: "https://www.ea.com/games/apex-legends/apex-legends/news/winter-express-event"
       },
@@ -158,7 +158,7 @@
     "worlds-edge": {
       id: "worlds-edge",
       code: "WE-01",
-      name: "世界边缘",
+      name: "世界邊緣",
       en: "World's Edge",
       img: "./assets/map-worlds-edge.jpg",
       note: "高落差山地与冰火裂谷交界，核心交战区节奏快。",
@@ -167,7 +167,7 @@
     "storm-point": {
       id: "storm-point",
       code: "SP-04",
-      name: "风暴点",
+      name: "暴風點",
       en: "Storm Point",
       img: "./assets/map-storm-point.jpg",
       note: "地形开阔、海拔落差显著，重力炮负责大范围转点。",
@@ -176,7 +176,7 @@
     "kings-canyon": {
       id: "kings-canyon",
       code: "KC-02",
-      name: "诸王峡谷",
+      name: "王者峽谷",
       en: "Kings Canyon",
       img: "./assets/map-kings-canyon.jpg",
       note: "经典紧凑峡谷地形，第三队劝架节奏极快。",
@@ -185,7 +185,7 @@
     "olympus": {
       id: "olympus",
       code: "OL-03",
-      name: "奥林匹斯",
+      name: "奧林匹斯",
       en: "Olympus",
       img: "./assets/map-olympus.jpg",
       note: "浮空都市结构通透，长枪架点与载具转移并重。",
@@ -194,7 +194,7 @@
     "broken-moon": {
       id: "broken-moon",
       code: "BM-05",
-      name: "残月",
+      name: "殘月",
       en: "Broken Moon",
       img: "./assets/map-broken-moon.jpg",
       note: "滑索轨道串联大型枢纽，中期团战高发。",
@@ -203,7 +203,7 @@
     "e-district": {
       id: "e-district",
       code: "ED-06",
-      name: "电子区",
+      name: "電流區",
       en: "E-District",
       img: "./assets/map-e-district.jpg",
       note: "高密度霓虹街区，多层建筑与巷战转角丰富。",
@@ -284,7 +284,7 @@
     sniper: { label: "狙击", color: "var(--ammo-sniper)" }
   };
 
-  /* ---------- 传奇数据（变幻专卡已查证 + 8 位示例） ---------- */
+  /* ---------- 传奇数据（變幻专卡已查证 + 8 位示例） ---------- */
   const ALTER_ABILITY_ICONS = {
     passive:
       '<path d="M4 12s3.2-5.5 8-5.5 8 5.5 8 5.5-3.2 5.5-8 5.5S4 12 4 12z"/><rect x="9.5" y="9.5" width="5" height="5" transform="rotate(45 12 12)"/>',
@@ -300,33 +300,34 @@
       featured: true,
       verified: true,
       no: "S21",
-      name: "变幻",
+      name: "變幻",
       en: "Alter",
-      title: "虚空突破者",
+      title: "虛空突破者",
       titleEn: "Void Breacher",
-      realName: "雷盈灵（YingLing Lui）",
-      season: "第 21 赛季「扭转乾坤」(Upheaval)",
+      realName: "雷盈靈（YingLing Lui）",
+      season: "第 21 赛季「劇變」(Upheaval)",
       role: "skirmisher",
-      summary: "穿梭于维度裂隙的混沌游击位：远程跨墙取物、穿墙撕开虚空传送门，并部署可让队友（含倒地态）相位返航的虚空枢纽。",
-      passiveName: "裂隙之礼",
+      summary: "穿梭于维度裂隙的混沌游击位：远程跨墙取物、穿墙撕开虚空传送门，并部署可让队友（含倒地态）相位返航的虛空樞紐。",
+      passiveName: "裂縫之禮",
       passiveEn: "Gift from the Rift",
       passive: "可透过墙体看到死亡之箱并远程互动取出一件物品（不含护盾核心）；后续补丁拓展了远程拾取队友旗帜等实用能力。",
-      tacticalName: "虚空通道",
+      tacticalName: "虛空通道",
       tacticalEn: "Void Passage",
       tactical: "在厚度有限的墙体、地面或天花板等表面撕开跨维度传送门通道，供自己、队友或敌方穿梭（后续更新优化了充能次数与可用范围）。",
-      ultimateName: "虚空枢纽",
+      ultimateName: "虛空樞紐",
       ultimateEn: "Void Nexus",
       ultimate: "部署一处集结枢纽装置；自己与队友（含倒地状态下）可远程互动开启相位地道传送返回枢纽，使用后留下短暂可追击裂隙。",
-      tip: "进攻时用虚空通道从意想不到的墙面/天花板切入破点；转点或高风险交战前先在安全掩体后落下虚空枢纽，为全队保留相位撤离与倒地召回通道。",
+      tip: "进攻时用虛空通道从意想不到的墙面/天花板切入破点；转点或高风险交战前先在安全掩体后落下虛空樞紐，为全队保留相位撤离与倒地召回通道。",
       patchNote: "核心机制依据 EA 官方第 21 赛季「Upheaval」补丁说明查证，并综合 2025–2026 后续版本演进趋势概括；具体冷却秒数、穿越距离、充能层数与升级天赋树（EVO Perks）请以游戏当前最新补丁为准。",
       sourceUrl: "https://www.ea.com/games/apex-legends/apex-legends/news/upheaval-patch-notes",
-      keywords: "变幻 alter void breacher 虚空突破者 虚空行者 雷盈灵 yingling lui 裂隙之礼 虚空通道 虚空枢纽 portal nexus"
+      keywords: "變幻 变幻 alter void breacher 虛空突破者 虚空突破者 虚空行者 雷盈靈 雷盈灵 yingling lui 裂縫之禮 裂隙之礼 虛空通道 虚空通道 虛空樞紐 虚空枢纽 portal nexus"
     },
     {
       id: "bangalore",
       no: "L-01",
-      name: "班加罗尔",
+      name: "邦加羅爾",
       en: "Bangalore",
+      keywords: "班加罗尔",
       role: "assault",
       summary: "烟雾封线与疾行规避，万金油突击位。",
       passive: "疾步（示例描述）：受击时短时间提升移动速度。",
@@ -337,8 +338,9 @@
     {
       id: "revenant",
       no: "L-02",
-      name: "亡灵",
+      name: "亡靈",
       en: "Revenant",
+      keywords: "亡灵",
       role: "assault",
       summary: "突进收割型角色，近距爆发与位移兼具。",
       passive: "刺客本能：探测残血敌人并提升蹲行/攀爬。",
@@ -349,8 +351,9 @@
     {
       id: "wraith",
       no: "L-03",
-      name: "恶灵",
+      name: "惡靈",
       en: "Wraith",
+      keywords: "恶灵",
       role: "skirmisher",
       summary: "虚空无敌规避与传送门转移，经典先锋位。",
       passive: "魔音低语：被瞄准或接近危险时触发提示。",
@@ -373,8 +376,9 @@
     {
       id: "bloodhound",
       no: "L-05",
-      name: "寻血猎犬",
+      name: "尋血犬",
       en: "Bloodhound",
+      keywords: "寻血猎犬",
       role: "recon",
       summary: "广域扫描与足迹追踪，开团信息核心。",
       passive: "追踪器：看到近期敌人留下的行为线索。",
@@ -385,8 +389,9 @@
     {
       id: "valkyrie",
       no: "L-06",
-      name: "瓦尔基里",
+      name: "瓦爾基里",
       en: "Valkyrie",
+      keywords: "瓦尔基里",
       role: "recon",
       summary: "背包悬停抢位，终极技能实现远距转点。",
       passive: "VTOL 喷射器：利用燃料自由垂直升降。",
@@ -397,8 +402,9 @@
     {
       id: "wattson",
       no: "L-07",
-      name: "沃特森",
+      name: "華森",
       en: "Wattson",
+      keywords: "沃特森 华森",
       role: "controller",
       summary: "电网封锁与大招拦雷，防守阵地利器。",
       passive: "天才火花：加速充能并随时间缓慢回复护甲。",
@@ -409,8 +415,9 @@
     {
       id: "lifeline",
       no: "L-08",
-      name: "命脉",
+      name: "生命線",
       en: "Lifeline",
+      keywords: "命脉",
       role: "support",
       summary: "队伍续航与救援支柱，持续作战能力强。",
       passive: "战地救援：可免持手拉起倒地队友并回复。",
@@ -425,8 +432,9 @@
     {
       id: "r301",
       no: "W-01",
-      name: "R-301 卡宾枪",
+      name: "R-301 卡賓槍",
       en: "R-301 Carbine",
+      keywords: "R-301 卡宾枪",
       category: "突击步枪",
       ammo: "light",
       summary: "后坐力可控、泛用性极高的轻型步枪。",
@@ -439,8 +447,9 @@
     {
       id: "flatline",
       no: "W-02",
-      name: "VK-47 平行步枪",
+      name: "VK-47 平行步槍",
       en: "Flatline",
+      keywords: "VK-47 平行步枪 平行步枪",
       category: "突击步枪",
       ammo: "heavy",
       summary: "单发威力扎实，腰射近战表现突出。",
@@ -453,8 +462,9 @@
     {
       id: "r99",
       no: "W-03",
-      name: "R-99 冲锋枪",
+      name: "R-99 衝鋒槍",
       en: "R-99 SMG",
+      keywords: "R-99 冲锋枪",
       category: "冲锋枪",
       ammo: "light",
       summary: "极致射速，贴脸瞬间融化护甲。",
@@ -467,8 +477,9 @@
     {
       id: "volt",
       no: "W-04",
-      name: "电能冲锋枪",
+      name: "電能衝鋒槍",
       en: "Volt SMG",
+      keywords: "电能冲锋枪",
       category: "冲锋枪",
       ammo: "energy",
       summary: "弹道平直稳定，兼顾中近距压制。",
@@ -481,8 +492,9 @@
     {
       id: "wingman",
       no: "W-05",
-      name: "辅助手枪",
+      name: "小幫手",
       en: "Wingman",
+      keywords: "辅助手枪 小帮手 wingman",
       category: "手枪",
       ammo: "heavy",
       summary: "高机动单发点射，爆头收益极高。",
@@ -495,8 +507,9 @@
     {
       id: "peacekeeper",
       no: "W-06",
-      name: "和平捍卫者",
+      name: "和平使者",
       en: "Peacekeeper",
+      keywords: "和平捍卫者 和平卫士",
       category: "霰弹枪",
       ammo: "shotgun",
       summary: "杠杆式霰弹枪，探头爆发伤害高。",
@@ -509,8 +522,9 @@
     {
       id: "nemesis",
       no: "W-07",
-      name: "复仇女神",
+      name: "復仇女神",
       en: "Nemesis",
+      keywords: "复仇女神",
       category: "突击步枪",
       ammo: "energy",
       summary: "四连发能量步枪，持续开火提升射速。",
@@ -523,8 +537,9 @@
     {
       id: "sentinel",
       no: "W-08",
-      name: "哨兵狙击枪",
+      name: "哨兵",
       en: "Sentinel",
+      keywords: "哨兵狙击枪",
       category: "狙击枪",
       ammo: "sniper",
       summary: "栓动狙击枪，可消耗电池进入充能模式。",
@@ -599,6 +614,12 @@
   let selectedMapId = SAMPLE_ROTATIONS.br.current;
   let remainingSec = SAMPLE_ROTATIONS.br.remainingSec;
   let totalSec = SAMPLE_ROTATIONS.br.totalSec;
+  let rotationData = null; // /apex/api/rotation 真数据；null = 示例回退
+  let rotationStale = false;
+  let rotationLoadInflight = null;
+  let rotationRefreshTimer = null;
+  let rotationExpiryHandledEnd = 0;
+  let isPreviewingMap = false;
   let catalogType = "legends";
   let catalogFilter = "all";
   let catalogQuery = "";
@@ -839,14 +860,90 @@
   }
 
   /* =====================================================================
-     02 地图轮换模块
+     02 地图轮换模块（真数据优先：./api/rotation；失败回退示例并标注）
      ===================================================================== */
+  const ROTATION_MODE_KEYS = { br: "battle_royale", ranked: "ranked", mixtape: "mixtape" };
+
+  function slotDisplayName(slot, fallbackMap) {
+    if (!slot) return fallbackMap ? fallbackMap.name : "—";
+    const base = slot.mapZh || slot.map || (fallbackMap && fallbackMap.name) || "—";
+    return slot.subModeZh ? `${base} · ${slot.subModeZh}` : base;
+  }
+  function slotDisplayEn(slot, fallbackMap) {
+    if (!slot) return fallbackMap ? fallbackMap.en : "";
+    const base = slot.map || (fallbackMap && fallbackMap.en) || "";
+    return slot.subMode ? `${base} - ${slot.subMode}` : base;
+  }
+  function slotWindowLabel(slot) {
+    if (!slot || !slot.startBangkok || !slot.endBangkok) return "";
+    return `${slot.startBangkok.slice(11, 16)}–${slot.endBangkok.slice(11, 16)}（曼谷）`;
+  }
+
+  // 统一视图模型：真数据与示例回退同形，渲染层不用分支猜字段
+  function getRotationView(mode) {
+    const liveMode = rotationData && rotationData.modes ? rotationData.modes[ROTATION_MODE_KEYS[mode]] : null;
+    if (liveMode && liveMode.current && Number.isFinite(liveMode.current.end)) {
+      const cur = liveMode.current;
+      const nxt = liveMode.next || (Array.isArray(liveMode.upcoming) ? liveMode.upcoming[0] : null);
+      const nowSec = Math.floor(Date.now() / 1000);
+      return {
+        isLive: true,
+        stale: rotationStale || cur.end <= nowSec,
+        currentSlot: cur,
+        nextSlot: nxt || null,
+        currentId: cur.mapId || null,
+        nextId: nxt ? nxt.mapId || null : null,
+        totalSec: Math.max(1, cur.end - cur.start),
+        remainingSec: Math.max(0, cur.end - nowSec),
+        endSec: cur.end,
+        durationLabel: nxt
+          ? `本轮 ${cur.durationMins || Math.round((cur.end - cur.start) / 60)} 分钟 · ${slotWindowLabel(cur)}`
+          : `本轮 ${cur.durationMins || Math.round((cur.end - cur.start) / 60)} 分钟`,
+      };
+    }
+    const s = SAMPLE_ROTATIONS[mode];
+    return {
+      isLive: false, stale: false, currentSlot: null, nextSlot: null,
+      currentId: s.current, nextId: s.next,
+      totalSec: s.totalSec, remainingSec: remainingSec, endSec: 0,
+      durationLabel: s.durationLabel,
+    };
+  }
+
+  function renderRotationBadge(view) {
+    const badge = $("#rotation-source-badge");
+    const pill = $("#rotation-status-pill");
+    const nextPill = $("#rotation-next-pill");
+    const timerLabel = $("#rotation-timer-label");
+    if (!badge || !pill) return;
+    if (view.isLive && !view.stale) {
+      const fetched = rotationData.fetchedAtBangkok ? rotationData.fetchedAtBangkok.slice(11, 16) : "";
+      badge.textContent = fetched ? `实时轮换 · 更新于 ${fetched}` : "实时轮换";
+      pill.classList.add("is-live");
+      pill.innerHTML = '<span class="status-dot" aria-hidden="true"></span>当前轮换';
+      if (nextPill) nextPill.textContent = "下一张";
+      if (timerLabel) timerLabel.textContent = "剩余时间";
+    } else if (view.isLive && view.stale) {
+      badge.textContent = "缓存数据（已过期）· 正在重试";
+      pill.classList.remove("is-live");
+      pill.textContent = "当前轮换（缓存）";
+      if (nextPill) nextPill.textContent = "下一张（缓存）";
+      if (timerLabel) timerLabel.textContent = "剩余时间（缓存）";
+    } else {
+      badge.textContent = "示例回退 · 实时接口暂不可用";
+      pill.classList.add("is-live");
+      pill.innerHTML = '<span class="status-dot" aria-hidden="true"></span>当前轮换（示例）';
+      if (nextPill) nextPill.textContent = "下一张（示例）";
+      if (timerLabel) timerLabel.textContent = "演示剩余时间";
+    }
+  }
+
   function renderMapStrip() {
     const strip = $("#map-strip");
-    const rot = SAMPLE_ROTATIONS[currentMode];
+    const view = getRotationView(currentMode);
     strip.innerHTML = Object.values(MAPS)
       .map((m) => {
-        const isRotCurrent = m.id === rot.current;
+        const isRotCurrent = m.id === view.currentId;
         const isSelected = m.id === selectedMapId;
         return `
           <button
@@ -866,58 +963,171 @@
     $$(".map-thumb", strip).forEach((btn) => {
       btn.addEventListener("click", () => {
         selectedMapId = btn.dataset.mapId;
-        renderRotationView(true);
+        isPreviewingMap = selectedMapId !== view.currentId;
+        renderRotationView(isPreviewingMap);
         renderMapStrip();
       });
     });
   }
 
   function renderRotationView(isPreviewOnly) {
-    const rot = SAMPLE_ROTATIONS[currentMode];
-    const activeMap = MAPS[selectedMapId] || MAPS[rot.current];
-    const nextMap = MAPS[rot.next];
+    const view = getRotationView(currentMode);
+    totalSec = view.totalSec;
+    if (view.isLive) remainingSec = view.remainingSec;
+    const currentMap = (view.currentId && MAPS[view.currentId]) || null;
+    const activeMap = isPreviewOnly
+      ? MAPS[selectedMapId] || currentMap
+      : currentMap || MAPS[selectedMapId];
+    const nextMap = (view.nextId && MAPS[view.nextId]) || null;
 
     const imgEl = $("#current-map-img");
-    imgEl.src = activeMap.img;
-    imgEl.alt = `${activeMap.name} 地图全景`;
-    $("#current-map-name").textContent = activeMap.name;
-    $("#current-map-en").textContent = activeMap.en;
-    $("#current-map-code").textContent = `MAP // ${activeMap.code}`;
-    $("#current-map-note").textContent = activeMap.note;
-
-    const pill = $(".map-card-current .status-pill");
-    if (isPreviewOnly && activeMap.id !== rot.current) {
-      pill.classList.remove("is-live");
-      pill.innerHTML = "地图预览（非当前轮换）";
+    if (activeMap) {
+      imgEl.src = activeMap.img;
+      imgEl.alt = `${activeMap.name} 地图全景`;
+      $("#current-map-code").textContent = `MAP // ${activeMap.code}`;
     } else {
-      pill.classList.add("is-live");
-      pill.innerHTML = '<span class="status-dot" aria-hidden="true"></span>当前轮换（示例）';
+      imgEl.src = "./assets/hero-keyart.jpg";
+      imgEl.alt = "Apex Legends 主视觉";
+      $("#current-map-code").textContent = "MAP // --";
+    }
+    if (isPreviewOnly && activeMap) {
+      $("#current-map-name").textContent = activeMap.name;
+      $("#current-map-en").textContent = activeMap.en;
+      $("#current-map-note").textContent = activeMap.note;
+    } else if (view.currentSlot) {
+      $("#current-map-name").textContent = slotDisplayName(view.currentSlot, activeMap);
+      $("#current-map-en").textContent = slotDisplayEn(view.currentSlot, activeMap);
+      const parentZh = view.currentSlot.parentMapZh;
+      const isSmallMap = parentZh && view.currentSlot.mapZh !== parentZh;
+      $("#current-map-note").textContent = isSmallMap
+        ? `所属主图：${parentZh}${view.currentSlot.subModeZh ? ` · ${view.currentSlot.subModeZh}` : ""}。${activeMap ? activeMap.note : ""}`
+        : (activeMap ? activeMap.note : "");
+    } else if (activeMap) {
+      $("#current-map-name").textContent = activeMap.name;
+      $("#current-map-en").textContent = activeMap.en;
+      $("#current-map-note").textContent = activeMap.note;
     }
 
-    $("#next-map-img").src = nextMap.img;
-    $("#next-map-img").alt = `${nextMap.name} 地图全景`;
-    $("#next-map-name").textContent = nextMap.name;
-    $("#next-map-en").textContent = nextMap.en;
-    $("#next-map-meta").textContent = rot.durationLabel;
+    renderRotationBadge(view);
+    const pill = $("#rotation-status-pill");
+    if (isPreviewOnly && activeMap && activeMap.id !== view.currentId) {
+      pill.classList.remove("is-live");
+      pill.textContent = "地图预览（非当前轮换）";
+    }
+
+    const nextImg = $("#next-map-img");
+    if (nextMap) {
+      nextImg.src = nextMap.img;
+      nextImg.alt = `${nextMap.name} 地图全景`;
+    } else {
+      nextImg.src = "./assets/hero-keyart.jpg";
+      nextImg.alt = "Apex Legends 主视觉";
+    }
+    $("#next-map-name").textContent = view.nextSlot
+      ? slotDisplayName(view.nextSlot, nextMap)
+      : (nextMap ? nextMap.name : "待公布");
+    $("#next-map-en").textContent = view.nextSlot
+      ? slotDisplayEn(view.nextSlot, nextMap)
+      : (nextMap ? nextMap.en : "");
+    $("#next-map-meta").textContent = view.nextSlot
+      ? `下一轮 ${view.nextSlot.durationMins || Math.round((view.nextSlot.end - view.nextSlot.start) / 60)} 分钟 · ${slotWindowLabel(view.nextSlot)}`
+      : view.durationLabel;
     updateTimerUI();
   }
 
   function updateTimerUI() {
+    const view = getRotationView(currentMode);
+    if (view.isLive) {
+      remainingSec = view.remainingSec;
+      totalSec = view.totalSec;
+    }
     $("#rotation-timer").textContent = formatDuration(remainingSec);
     const pct = totalSec > 0 ? Math.min(100, Math.max(0, ((totalSec - remainingSec) / totalSec) * 100)) : 0;
     $("#rotation-progress").style.width = `${pct.toFixed(1)}%`;
-    const minsLeft = Math.max(1, Math.ceil(remainingSec / 60));
-    $("#next-map-window").textContent = minsLeft >= 120 ? `约 ${Math.round(minsLeft / 60)}h 后` : `约 +${minsLeft}m 后`;
+    const minsLeft = Math.max(0, Math.ceil(remainingSec / 60));
+    $("#next-map-window").textContent = remainingSec <= 0
+      ? "即将换图…"
+      : minsLeft >= 120 ? `约 ${Math.round(minsLeft / 60)}h 后` : `约 +${minsLeft}m 后`;
+    // 真数据倒计时归零：延迟数秒只刷新一次，避免卡在 00:00:00 或高频重试
+    if (view.isLive && remainingSec <= 0 && rotationExpiryHandledEnd !== view.endSec) {
+      rotationExpiryHandledEnd = view.endSec;
+      window.setTimeout(() => loadRotationData(), 4000);
+    }
+  }
+
+  function scheduleRotationRefresh() {
+    if (rotationRefreshTimer) window.clearTimeout(rotationRefreshTimer);
+    if (!rotationData || !rotationData.modes) return;
+    const nowSec = Math.floor(Date.now() / 1000);
+    let soonestEnd = Infinity;
+    Object.values(ROTATION_MODE_KEYS).forEach((key) => {
+      const cur = rotationData.modes[key] && rotationData.modes[key].current;
+      if (cur && Number.isFinite(cur.end)) soonestEnd = Math.min(soonestEnd, cur.end);
+    });
+    if (!Number.isFinite(soonestEnd)) return;
+    const delayMs = Math.min(600_000, Math.max(15_000, (soonestEnd - nowSec + 4) * 1000));
+    rotationRefreshTimer = window.setTimeout(() => loadRotationData(), delayMs);
+  }
+
+  async function loadRotationData() {
+    if (rotationLoadInflight) return rotationLoadInflight;
+    if (window.location.protocol === "file:") {
+      rotationData = null;
+      renderRotationView(isPreviewingMap);
+      renderMapStrip();
+      return null;
+    }
+    rotationLoadInflight = (async () => {
+      try {
+        const res = await fetch("./api/rotation", { cache: "no-cache" });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const json = await res.json();
+        if (!json || json.isSample !== false || !json.modes || !json.modes.battle_royale) {
+          throw new Error("Invalid rotation payload");
+        }
+        const prevView = getRotationView(currentMode);
+        rotationData = json;
+        rotationStale = Boolean(json.stale);
+        const view = getRotationView(currentMode);
+        if (!isPreviewingMap || selectedMapId === prevView.currentId) {
+          selectedMapId = view.currentId || selectedMapId;
+          isPreviewingMap = false;
+        }
+        renderRotationView(isPreviewingMap);
+        renderMapStrip();
+        scheduleRotationRefresh();
+        return json;
+      } catch {
+        if (!rotationData) {
+          // 首次失败：明确示例回退
+          renderRotationView(isPreviewingMap);
+          renderMapStrip();
+        } else {
+          // 已有真数据时刷新失败：保留并标过期，60 秒后重试一次
+          rotationStale = true;
+          renderRotationView(isPreviewingMap);
+          if (rotationRefreshTimer) window.clearTimeout(rotationRefreshTimer);
+          rotationRefreshTimer = window.setTimeout(() => loadRotationData(), 60_000);
+        }
+        return null;
+      } finally {
+        rotationLoadInflight = null;
+      }
+    })();
+    return rotationLoadInflight;
   }
 
   function initRotation() {
     $$("#rotation-mode-tabs .seg-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
         currentMode = btn.dataset.mode;
-        const rot = SAMPLE_ROTATIONS[currentMode];
-        selectedMapId = rot.current;
-        remainingSec = rot.remainingSec;
-        totalSec = rot.totalSec;
+        isPreviewingMap = false;
+        const view = getRotationView(currentMode);
+        selectedMapId = view.currentId || SAMPLE_ROTATIONS[currentMode].current;
+        if (!view.isLive) {
+          remainingSec = SAMPLE_ROTATIONS[currentMode].remainingSec;
+          totalSec = SAMPLE_ROTATIONS[currentMode].totalSec;
+        }
         $$("#rotation-mode-tabs .seg-btn").forEach((b) => {
           const active = b === btn;
           b.classList.toggle("is-active", active);
@@ -928,14 +1138,16 @@
       });
     });
 
+    // 先渲染示例占位避免空白，随即拉真数据替换
     renderRotationView(false);
     renderMapStrip();
+    loadRotationData();
 
-    // 仅作 UI 演示的本地秒表递减（若减少动态效果偏好开启，仍更新数字但无进度过渡）
     window.setInterval(() => {
-      if (remainingSec > 0) {
+      const view = getRotationView(currentMode);
+      if (!view.isLive && remainingSec > 0) {
         remainingSec -= 1;
-      } else {
+      } else if (!view.isLive) {
         remainingSec = totalSec;
       }
       updateTimerUI();
@@ -1159,7 +1371,7 @@
     const r = ROLES[l.role];
     const card = el("article", "alter-featured-card");
     card.id = "alter-card";
-    card.setAttribute("aria-label", "变幻 Alter 传奇专卡");
+    card.setAttribute("aria-label", "變幻 Alter 传奇专卡");
 
     // 左侧：迷你虚空传送门 + 官方透明立绘 + 相位残影
     const visual = el("div", "alter-card-visual");
@@ -1192,7 +1404,7 @@
 
     const mainImg = el("img", "alter-card-img");
     mainImg.src = "./assets/alter-portrait.png";
-    mainImg.alt = "Apex 传奇「变幻」(Alter) 官方立绘";
+    mainImg.alt = "Apex 传奇「變幻」(Alter) 官方立绘";
     mainImg.width = 540;
     mainImg.height = 604;
     mainImg.loading = "lazy";
@@ -1295,7 +1507,7 @@
       }
 
       const regularTotal = LEGENDS.filter((l) => !l.featured).length;
-      countEl.textContent = `显示 ${list.length} / ${LEGENDS.length} 位传奇（1 张变幻查证专卡 + ${regularTotal} 位示例传奇）`;
+      countEl.textContent = `显示 ${list.length} / ${LEGENDS.length} 位传奇（1 张變幻查证专卡 + ${regularTotal} 位示例传奇）`;
       grid.innerHTML = regular
         .map((l) => {
           const r = ROLES[l.role];
@@ -1328,7 +1540,7 @@
       }
       list = WEAPONS.filter((w) => {
         const matchFilter = catalogFilter === "all" || w.ammo === catalogFilter;
-        const hay = `${w.name} ${w.en} ${w.category} ${AMMO[w.ammo].label} ${w.summary}`.toLowerCase();
+        const hay = `${w.name} ${w.en} ${w.category} ${AMMO[w.ammo].label} ${w.summary} ${w.keywords || ""}`.toLowerCase();
         return matchFilter && (!q || hay.includes(q));
       });
       countEl.textContent = `显示 ${list.length} / ${WEAPONS.length} 把示例武器（带 * 号均为 UI 占位示例数值）`;
@@ -1393,7 +1605,7 @@
         const hero = el("div", "alter-dialog-banner");
         const bannerImg = el("img", "alter-dialog-banner-img");
         bannerImg.src = "./assets/alter-vs-wraith.jpg";
-        bannerImg.alt = "变幻撕开虚空传送门与恶灵对峙官方宣传图";
+        bannerImg.alt = "變幻撕开虚空传送门与惡靈对峙官方宣传图";
         bannerImg.width = 1280;
         bannerImg.height = 720;
         bannerImg.decoding = "async";
@@ -1516,7 +1728,7 @@
       if (e.target === dialog) closeDialog();
     });
 
-    // 响应 alter.js 相位跃迁：自动切回传奇 Tab 并重置筛选使变幻专卡可见
+    // 响应 alter.js 相位跃迁：自动切回传奇 Tab 并重置筛选使變幻专卡可见
     document.addEventListener("apex:reveal-alter", () => {
       catalogType = "legends";
       catalogFilter = "all";

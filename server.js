@@ -77,6 +77,14 @@ const COOKIE_SECURE_MODE = (() => {
   return 'auto';
 })();
 
+// Apex 轮换可选官方 API Key：仅服务端环境变量读取，绝不下发前端/写日志。
+// 未设置时走免 Key 公开页解析；设置 APEX_API_KEY 后自动优先官方 JSON API。
+const APEX_API_KEY = (() => {
+  const raw = process.env.APEX_API_KEY || process.env.ALS_API_KEY || '';
+  const trimmed = typeof raw === 'string' ? raw.trim() : '';
+  return trimmed.length >= 8 && trimmed.length <= 256 && !/[\s\x00-\x1f\x7f]/.test(trimmed) ? trimmed : '';
+})();
+
 const TOKEN_CHECK = validateRemoteToken(process.env.AALC_REMOTE_TOKEN);
 const TOKEN_CONFIGURED = TOKEN_CHECK.valid;
 const HMAC_KEY = crypto.randomBytes(32);
@@ -422,6 +430,7 @@ const limiters = {
   report: new SlidingWindowLimiter(30, 60_000, 0),
   shotPost: new SlidingWindowLimiter(10, 60_000, 0),
   shotGet: new SlidingWindowLimiter(20, 60_000, 0),
+  rotationGet: new SlidingWindowLimiter(30, 60_000, 0),
 };
 
 const cleanupTimer = setInterval(() => {
@@ -757,6 +766,404 @@ function sendRateLimited(res, retryAfterSec) {
   }, {
     'Retry-After': String(Math.max(1, retryAfterSec)),
   });
+}
+
+
+// ---------- Apex 地图轮换代理缓存（/apex/api/rotation） ----------
+// 数据源：有 APEX_API_KEY 时优先 ALS 官方 JSON API；否则解析 ALS 公开轮换页（免 Key），
+// 并用 ApexRanked 公开排位 JSON 交叉校验/兜底。纯内存缓存 + 单飞合并 + 失败退避，
+// 上游请求礼貌限频（正常 TTL 最长 10 分钟），Key 只走 Authorization 头、不进 URL/日志/响应。
+
+const ROTATION_ENDPOINTS = {
+  alsApi: 'https://api.apexlegendsstatus.com/maprotation?version=2',
+  alsHtml: 'https://apexlegendsstatus.com/current-map',
+  apexRankedJson: 'https://apexranked.com/api/ranked-map',
+};
+const ROTATION_TIMEOUT_MS = 10_000;
+const ROTATION_MAX_BYTES = 2 * 1024 * 1024;
+const ROTATION_USER_AGENT = 'a5uk-personal-site/1.0 (+apex rotation; polite polling)';
+
+const BR_MAP_META = {
+  'kings canyon': { mapId: 'kings-canyon', zh: '王者峽谷', en: 'Kings Canyon' },
+  "world's edge": { mapId: 'worlds-edge', zh: '世界邊緣', en: "World's Edge" },
+  'worlds edge': { mapId: 'worlds-edge', zh: '世界邊緣', en: "World's Edge" },
+  olympus: { mapId: 'olympus', zh: '奧林匹斯', en: 'Olympus' },
+  'storm point': { mapId: 'storm-point', zh: '暴風點', en: 'Storm Point' },
+  'broken moon': { mapId: 'broken-moon', zh: '殘月', en: 'Broken Moon' },
+  'e-district': { mapId: 'e-district', zh: '電流區', en: 'E-District' },
+  'e district': { mapId: 'e-district', zh: '電流區', en: 'E-District' },
+  district: { mapId: 'e-district', zh: '電流區', en: 'E-District' },
+};
+const SMALL_MAP_META = {
+  'skull town': { zh: '骷髏鎮', parentMap: 'Kings Canyon' },
+  skulltown: { zh: '骷髏鎮', parentMap: 'Kings Canyon' },
+  thunderdome: { zh: '雷鳴擂台', parentMap: 'Kings Canyon' },
+  'caustic treatment': { zh: '腐蝕治療', parentMap: 'Kings Canyon' },
+  artillery: { zh: '砲兵陣地', parentMap: 'Kings Canyon' },
+  fragment: { zh: '碎片', parentMap: "World's Edge" },
+  'fragment east': { zh: '破碎東方', parentMap: "World's Edge" },
+  'fragment west': { zh: '破碎西方', parentMap: "World's Edge" },
+  monument: { zh: '紀念碑', parentMap: "World's Edge" },
+  'lava siphon': { zh: '岩漿虹吸管', parentMap: "World's Edge" },
+  'thermal station': { zh: '熱能塔', parentMap: "World's Edge" },
+  estates: { zh: '住宅', parentMap: 'Olympus' },
+  gardens: { zh: '花園', parentMap: 'Olympus' },
+  'hammond labs': { zh: '漢蒙實驗室', parentMap: 'Olympus' },
+  barometer: { zh: '晴雨表', parentMap: 'Storm Point' },
+  "wattson's pylon": { zh: '華森的塔', parentMap: 'Storm Point' },
+  'wattsons pylon': { zh: '華森的塔', parentMap: 'Storm Point' },
+  'zeus station': { zh: '宙斯站', parentMap: 'Storm Point' },
+  'production yard': { zh: '生產廠', parentMap: 'Broken Moon' },
+  'the core': { zh: '核心', parentMap: 'Broken Moon' },
+  core: { zh: '核心', parentMap: 'Broken Moon' },
+  'party crasher': { zh: '派對破壞者', parentMap: null },
+  'phase runner': { zh: '相位穿梭器', parentMap: null },
+  overflow: { zh: '熔岩溢流', parentMap: null },
+  encore: { zh: '安可', parentMap: null },
+  'habitat 4': { zh: '棲息地 4', parentMap: null },
+  habitat: { zh: '棲息地 4', parentMap: null },
+  'drop-off': { zh: '裝卸港', parentMap: null },
+  'drop off': { zh: '裝卸港', parentMap: null },
+  'winter express': { zh: '冬季特快', parentMap: "World's Edge" },
+  'three strikes': { zh: '三振出局', parentMap: null },
+  'straight shot': { zh: '直接开火', parentMap: null },
+};
+const ROTATION_MODE_LABELS_ZH = {
+  battle_royale: '匹配 BR', ranked: '排位', mixtape: '混战', wildcard: '自由模式 · 外卡', ltm: '限时活动',
+};
+const ROTATION_SUBMODE_ZH = {
+  control: '控制', tdm: '团队死斗', 'team deathmatch': '团队死斗', 'gun run': '枪战升级',
+  lockdown: '封锁', wildcard: '外卡', freestyle: '自由模式', 'winter express': '冬季快车',
+  arenas: '竞技场', 'big tdm': '大型团队死斗',
+};
+const ROTATION_ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', ndash: '–', mdash: '—' };
+
+function rotationDecodeEntities(input) {
+  return String(input || '').replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (match, entity) => {
+    const lower = entity.toLowerCase();
+    if (lower.startsWith('#x')) {
+      const code = Number.parseInt(lower.slice(2), 16);
+      return Number.isFinite(code) ? String.fromCodePoint(code) : match;
+    }
+    if (lower.startsWith('#')) {
+      const code = Number.parseInt(lower.slice(1), 10);
+      return Number.isFinite(code) ? String.fromCodePoint(code) : match;
+    }
+    return ROTATION_ENTITIES[lower] ?? match;
+  });
+}
+function rotationCleanText(raw) {
+  return rotationDecodeEntities(String(raw || '').replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim();
+}
+function rotationNormKey(s) {
+  return String(s || '').toLowerCase().replace(/[\u2018\u2019]/g, "'").replace(/\s+/g, ' ').trim();
+}
+function rotationSplitTitle(rawTitle, explicitSubMode = '') {
+  const title = rotationCleanText(rawTitle);
+  let map = title;
+  let subMode = rotationCleanText(explicitSubMode);
+  const match = title.match(/^(.+?)\s+-\s+(.+)$/);
+  if (match) {
+    if (!subMode) { map = match[1].trim(); subMode = match[2].trim(); }
+    else if (ROTATION_SUBMODE_ZH[rotationNormKey(match[1])]) { subMode = match[1].trim(); map = match[2].trim(); }
+    else { map = match[1].trim(); subMode = match[2].trim(); }
+  }
+  return { map, subMode };
+}
+function rotationLookupMap(mapName) {
+  const key = rotationNormKey(mapName);
+  const br = BR_MAP_META[key];
+  if (br) return { map: br.en, mapZh: br.zh, mapId: br.mapId, parentMap: br.en, parentMapZh: br.zh };
+  const small = SMALL_MAP_META[key];
+  if (small) {
+    const parent = small.parentMap ? BR_MAP_META[rotationNormKey(small.parentMap)] : null;
+    return {
+      map: mapName, mapZh: small.zh, mapId: parent ? parent.mapId : null,
+      parentMap: parent ? parent.en : null, parentMapZh: parent ? parent.zh : null,
+    };
+  }
+  return { map: mapName, mapZh: mapName, mapId: null, parentMap: null, parentMapZh: null };
+}
+function rotationFormatTimer(secs) {
+  const s = Math.max(0, Math.floor(secs));
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${pad(Math.floor(s / 3600))}:${pad(Math.floor((s % 3600) / 60))}:${pad(s % 60)}`;
+}
+function rotationFormatBangkok(unixSec) {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Bangkok', year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+  }).formatToParts(new Date(unixSec * 1000));
+  const get = (t) => (parts.find((p) => p.type === t) || {}).value || '00';
+  return `${get('year')}-${get('month')}-${get('day')} ${get('hour')}:${get('minute')}:${get('second')}`;
+}
+function rotationBuildSlot({ rawTitle, start, end, nowSec, explicitSubMode = '', extra = {} }) {
+  const plausible = (n) => Number.isFinite(n) && n > 1_577_836_800 && n < 2_051_222_400;
+  if (!plausible(start) || !plausible(end) || end <= start) return null;
+  const { map: rawMap, subMode } = rotationSplitTitle(rawTitle, explicitSubMode);
+  if (!rawMap) return null;
+  const info = rotationLookupMap(rawMap);
+  const slot = {
+    raw: rotationCleanText(rawTitle),
+    map: info.map, mapZh: info.mapZh, mapId: info.mapId,
+    parentMap: info.parentMap, parentMapZh: info.parentMapZh,
+    subMode: subMode || null,
+    subModeZh: subMode ? (ROTATION_SUBMODE_ZH[rotationNormKey(subMode)] ?? subMode) : null,
+    start, end,
+    startIso: new Date(start * 1000).toISOString(),
+    endIso: new Date(end * 1000).toISOString(),
+    startBangkok: rotationFormatBangkok(start),
+    endBangkok: rotationFormatBangkok(end),
+    durationSecs: end - start,
+    durationMins: Math.round((end - start) / 60),
+    ...extra,
+  };
+  if (nowSec >= start && nowSec < end) {
+    slot.remainingSecs = end - nowSec;
+    slot.remainingMins = Math.ceil((end - nowSec) / 60);
+    slot.remainingTimer = rotationFormatTimer(end - nowSec);
+  } else if (nowSec < start) {
+    slot.startsInSecs = start - nowSec;
+    slot.startsInMins = Math.ceil((start - nowSec) / 60);
+  }
+  return slot;
+}
+async function rotationFetchText(url, headers = {}) {
+  const res = await fetch(url, {
+    headers: { 'User-Agent': ROTATION_USER_AGENT, Accept: 'text/html,application/json;q=0.9,*/*;q=0.8', ...headers },
+    signal: AbortSignal.timeout(ROTATION_TIMEOUT_MS),
+    redirect: 'follow',
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status} (${new URL(url).hostname})`);
+  const declared = Number(res.headers.get('content-length') || 0);
+  if (declared > ROTATION_MAX_BYTES) throw new Error('upstream payload too large');
+  const buf = Buffer.from(await res.arrayBuffer());
+  if (buf.length > ROTATION_MAX_BYTES) throw new Error('upstream payload too large');
+  return buf.toString('utf8');
+}
+async function rotationFetchJson(url, headers = {}) {
+  const text = await rotationFetchText(url, { Accept: 'application/json', ...headers });
+  return JSON.parse(text);
+}
+async function rotationFetchFromAlsApi(nowSec) {
+  const data = await rotationFetchJson(ROTATION_ENDPOINTS.alsApi, { Authorization: APEX_API_KEY });
+  if (!data || typeof data !== 'object') throw new Error('ALS API returned non-object payload');
+  const convertPair = (modeId, block) => {
+    if (!block || !block.current) return null;
+    const mk = (entry) => {
+      if (!entry) return null;
+      const rawMap = entry.map || '';
+      const eventName = entry.eventName || '';
+      const rawTitle = eventName && !String(rawMap).includes(' - ') ? `${rawMap} - ${eventName}` : rawMap;
+      return rotationBuildSlot({
+        rawTitle, start: Number(entry.start), end: Number(entry.end), nowSec,
+        explicitSubMode: eventName, extra: entry.code ? { code: String(entry.code).slice(0, 64) } : {},
+      });
+    };
+    const current = mk(block.current);
+    const next = mk(block.next);
+    if (!current) return null;
+    return { modeId, labelZh: ROTATION_MODE_LABELS_ZH[modeId] || modeId, current, next, upcoming: next ? [next] : [] };
+  };
+  const modes = {};
+  const br = convertPair('battle_royale', data.battle_royale);
+  const ranked = convertPair('ranked', data.ranked);
+  const ltm = convertPair('ltm', data.ltm);
+  if (br) modes.battle_royale = br;
+  if (ranked) modes.ranked = ranked;
+  if (ltm) modes.mixtape = { ...ltm, modeId: 'mixtape', labelZh: ROTATION_MODE_LABELS_ZH.mixtape };
+  if (!modes.battle_royale && !modes.ranked) throw new Error('ALS API response missing battle_royale and ranked');
+  return {
+    sourceMode: 'als-api-v2', source: 'Apex Legends Status API (version=2)',
+    sourceUrl: ROTATION_ENDPOINTS.alsApi, attribution: 'Data from apexlegendsstatus.com',
+    modes, degraded: false,
+  };
+}
+function rotationClassifyAlsCard(route, heading) {
+  const r = String(route || '').toLowerCase();
+  const h = rotationNormKey(heading);
+  if (r.includes('/battle_royale/pubs') || h === 'br pubs') return 'battle_royale';
+  if (r.includes('/battle_royale/ranked') || h === 'br ranked') return 'ranked';
+  if (r.includes('/mixtape') || h === 'mixtape') return 'mixtape';
+  if (r.includes('/wildcard') || h === 'freestyle' || h === 'wildcard') return 'wildcard';
+  return 'ltm';
+}
+function rotationParseAlsHtml(html, nowSec) {
+  const parts = html.split(/class="[^"]*\bcurmap-overview-card\b[^"]*"/i);
+  if (parts.length < 2) throw new Error('ALS HTML layout changed: no curmap-overview-card blocks');
+  const modes = {};
+  for (let i = 1; i < parts.length; i++) {
+    const rawBlock = parts[i];
+    const cardEnd = rawBlock.search(/<footer\b|<script\b/i);
+    const block = cardEnd >= 0 ? rawBlock.slice(0, cardEnd) : rawBlock;
+    const routeMatch = block.match(/location\.href\s*=\s*['"]([^'"]+)['"]/i);
+    const headingMatch = block.match(/<h2[^>]*>([\s\S]*?)<\/h2>/i);
+    const currentMatch = block.match(/<div class="col-xxl-9[\s\S]*?<h2[^>]*>([\s\S]*?)<\/h2>/i);
+    const timerMatch = block.match(/data-start="(\d+)"\s+data-end="(\d+)"/i);
+    if (!headingMatch || !currentMatch || !timerMatch) continue;
+    const heading = rotationCleanText(headingMatch[1]);
+    const modeId = rotationClassifyAlsCard(routeMatch ? routeMatch[1] : '', heading);
+    const current = rotationBuildSlot({
+      rawTitle: rotationCleanText(currentMatch[1]),
+      start: Number(timerMatch[1]), end: Number(timerMatch[2]), nowSec,
+      extra: /LTM is ending after this map/i.test(block) ? { endingAfterCurrent: true } : {},
+    });
+    if (!current) continue;
+    const upcoming = [];
+    const nextRegex = /<div class="curmap-next-map"[^>]*>([\s\S]*?)<\/div>/gi;
+    let m;
+    while ((m = nextRegex.exec(block)) !== null) {
+      const nameMatch = m[1].match(/<h4>([\s\S]*?)<\/h4>/i);
+      const tsList = [...m[1].matchAll(/data-tz="(\d+)"/gi)].map((x) => Number(x[1]));
+      if (!nameMatch || tsList.length < 2) continue;
+      const slot = rotationBuildSlot({ rawTitle: rotationCleanText(nameMatch[1]), start: tsList[0], end: tsList[1], nowSec });
+      if (slot) upcoming.push(slot);
+    }
+    const modeObj = {
+      modeId, labelZh: ROTATION_MODE_LABELS_ZH[modeId] || heading, labelEn: heading,
+      current, next: upcoming[0] ?? null, upcoming,
+    };
+    if (modeId === 'ltm') {
+      if (!modes.ltm) modes.ltm = modeObj;
+      else { if (!Array.isArray(modes.ltmExtra)) modes.ltmExtra = []; modes.ltmExtra.push(modeObj); }
+    } else {
+      modes[modeId] = modeObj;
+    }
+  }
+  if (!modes.battle_royale && !modes.ranked) throw new Error('ALS HTML parsed zero core BR/Ranked cards');
+  return {
+    sourceMode: 'als-html', source: 'Apex Legends Status public rotation page (no-key)',
+    sourceUrl: ROTATION_ENDPOINTS.alsHtml, attribution: 'Data from apexlegendsstatus.com',
+    modes, degraded: false,
+  };
+}
+async function rotationFetchApexRanked(nowSec) {
+  const data = await rotationFetchJson(ROTATION_ENDPOINTS.apexRankedJson);
+  if (!data || !data.current || !data.next) throw new Error('ApexRanked JSON missing current/next');
+  const parseEntry = (entry) => rotationBuildSlot({
+    rawTitle: entry.name || entry.slug || '',
+    start: Math.floor(Date.parse(entry.starts_at) / 1000),
+    end: Math.floor(Date.parse(entry.ends_at) / 1000),
+    nowSec,
+    extra: entry.map_id ? { engineMapId: String(entry.map_id).slice(0, 64) } : {},
+  });
+  const current = parseEntry(data.current);
+  const next = parseEntry(data.next);
+  const upcoming = Array.isArray(data.upcoming)
+    ? data.upcoming.filter((e) => e && !e.is_current).map(parseEntry).filter(Boolean)
+    : (next ? [next] : []);
+  if (!current) throw new Error('ApexRanked JSON current slot invalid');
+  return {
+    modeId: 'ranked', labelZh: ROTATION_MODE_LABELS_ZH.ranked, labelEn: 'BR Ranked',
+    current, next: next ?? upcoming[0] ?? null, upcoming,
+  };
+}
+async function fetchRotationUpstream(nowMs = Date.now()) {
+  const nowSec = Math.floor(nowMs / 1000);
+  const warnings = [];
+  let result = null;
+  if (APEX_API_KEY) {
+    try {
+      result = await rotationFetchFromAlsApi(nowSec);
+    } catch (err) {
+      warnings.push(`als-api-v2 failed: ${err && err.message ? err.message : 'unknown'}`);
+    }
+  }
+  if (!result) {
+    try {
+      const html = await rotationFetchText(ROTATION_ENDPOINTS.alsHtml);
+      result = rotationParseAlsHtml(html, nowSec);
+    } catch (err) {
+      warnings.push(`als-html failed: ${err && err.message ? err.message : 'unknown'}`);
+    }
+  }
+  let crossCheck = null;
+  try {
+    const rankedMode = await rotationFetchApexRanked(nowSec);
+    if (!result) {
+      result = {
+        sourceMode: 'apexranked-ranked-only',
+        source: 'ApexRanked public ranked-map JSON (degraded: ranked only)',
+        sourceUrl: ROTATION_ENDPOINTS.apexRankedJson,
+        attribution: 'Ranked schedule from apexranked.com',
+        modes: { ranked: rankedMode }, degraded: true,
+      };
+      crossCheck = { status: 'used-as-fallback', sourceUrl: ROTATION_ENDPOINTS.apexRankedJson };
+    } else if (!result.modes.ranked) {
+      result.modes.ranked = rankedMode;
+      result.degraded = true;
+      crossCheck = { status: 'filled-missing-ranked', sourceUrl: ROTATION_ENDPOINTS.apexRankedJson };
+    } else {
+      const a = result.modes.ranked.current;
+      const b = rankedMode.current;
+      const mapMatches = rotationNormKey(a.map) === rotationNormKey(b.map);
+      const startMatches = a.start === b.start;
+      const endMatches = a.end === b.end;
+      crossCheck = {
+        status: mapMatches && startMatches && endMatches ? 'matched' : 'mismatch',
+        sourceUrl: ROTATION_ENDPOINTS.apexRankedJson, mapMatches, startMatches, endMatches,
+      };
+      if (crossCheck.status === 'mismatch') warnings.push('Ranked cross-check mismatch between ALS and ApexRanked');
+    }
+  } catch (err) {
+    warnings.push(`apexranked cross-check failed: ${err && err.message ? err.message : 'unknown'}`);
+    crossCheck = { status: 'unavailable', sourceUrl: ROTATION_ENDPOINTS.apexRankedJson };
+    if (!result) throw new Error(`All rotation sources failed: ${warnings.join(' | ')}`);
+  }
+  return {
+    ok: true, schemaVersion: 1, isSample: false,
+    fetchedAt: new Date(nowMs).toISOString(),
+    fetchedAtBangkok: `${rotationFormatBangkok(nowSec)} +07:00`,
+    sourceMode: result.sourceMode, source: result.source, sourceUrl: result.sourceUrl,
+    attribution: result.attribution, degraded: Boolean(result.degraded),
+    crossCheck, warnings, recommendedPollSecs: 600, modes: result.modes,
+  };
+}
+
+const rotationCache = { data: null, fetchedAtMs: 0, expiresAtMs: 0, backoffUntilMs: 0, inflight: null };
+
+function rotationTtlMs(payload, nowMs) {
+  const nowSec = Math.floor(nowMs / 1000);
+  let minRemaining = Infinity;
+  for (const key of ['battle_royale', 'ranked', 'mixtape']) {
+    const cur = payload && payload.modes && payload.modes[key] && payload.modes[key].current;
+    if (cur && Number.isFinite(cur.end)) minRemaining = Math.min(minRemaining, cur.end - nowSec);
+  }
+  if (!Number.isFinite(minRemaining)) return 600_000;
+  // 最长缓存 10 分钟；临近换图时缩短到换图后不久，避免长期卡旧图，下限 30 秒防抖。
+  const ttlSec = Math.min(600, Math.max(30, minRemaining + 2));
+  return ttlSec * 1000;
+}
+
+async function getRotationCached() {
+  const nowMs = Date.now();
+  if (rotationCache.data && nowMs < rotationCache.expiresAtMs) {
+    return { ...rotationCache.data, stale: false, cached: true };
+  }
+  if (nowMs < rotationCache.backoffUntilMs) {
+    return rotationCache.data ? { ...rotationCache.data, stale: true, cached: true } : null;
+  }
+  if (!rotationCache.inflight) {
+    rotationCache.inflight = (async () => {
+      try {
+        const payload = await fetchRotationUpstream(Date.now());
+        const fetchedMs = Date.now();
+        rotationCache.data = payload;
+        rotationCache.fetchedAtMs = fetchedMs;
+        rotationCache.expiresAtMs = fetchedMs + rotationTtlMs(payload, fetchedMs);
+        rotationCache.backoffUntilMs = 0;
+        logEvent('INFO', 'APEX_ROTATION_FETCHED', `source=${payload.sourceMode} degraded=${payload.degraded}`);
+        return { ...payload, stale: false, cached: false };
+      } catch (err) {
+        rotationCache.backoffUntilMs = Date.now() + 60_000;
+        logEvent('WARN', 'APEX_ROTATION_FETCH_FAILED', err && err.message ? String(err.message).slice(0, 200) : 'unknown');
+        return rotationCache.data ? { ...rotationCache.data, stale: true, cached: true } : null;
+      } finally {
+        rotationCache.inflight = null;
+      }
+    })();
+  }
+  return rotationCache.inflight;
 }
 
 // ---------- 路由处理 ----------
@@ -1132,6 +1539,29 @@ async function handleRequest(req, res) {
       }, isHead);
       return;
     }
+  }
+
+  // Apex 地图轮换代理缓存（公开只读；同源，符合 CSP connect-src 'self'）
+  if (pathname === '/apex/api/rotation') {
+    if (method !== 'GET' && !isHead) {
+      sendJson(res, 405, { ok: false, error: 'METHOD_NOT_ALLOWED' }, { Allow: 'GET, HEAD' });
+      return;
+    }
+    const lim = limiters.rotationGet.consume(ip);
+    if (!lim.allowed) {
+      sendRateLimited(res, lim.retryAfterSec);
+      return;
+    }
+    const payload = await getRotationCached();
+    if (!payload) {
+      sendJson(res, 503, { ok: false, error: 'ROTATION_UNAVAILABLE' }, {
+        'Cache-Control': 'no-store',
+        'Retry-After': '60',
+      }, isHead);
+      return;
+    }
+    sendJson(res, 200, payload, { 'Cache-Control': 'public, max-age=60' }, isHead);
+    return;
   }
 
   // AALC API

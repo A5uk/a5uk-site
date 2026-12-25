@@ -29,7 +29,7 @@
   --ammo-shotgun: #da4a4a;
   --ammo-sniper: #7b8be8;
 
-  /* 变幻 (Alter) 虚空能量语义 Token（文本色已校验对深底 WCAG AA >= 7.9:1） */
+  /* 變幻 (Alter) 虚空能量语义 Token（文本色已校验对深底 WCAG AA >= 7.9:1） */
   --void-violet: #8b5cf6;
   --void-violet-bright: #a875ff;
   --void-violet-ink: #cbb4ff;
@@ -459,11 +459,11 @@ code {
 }
 
 .hero-copy {
-  max-width: 620px;
+  max-width: 680px;
 }
 
 .hero-title {
-  margin: 0 0 28px;
+  margin: 0 0 44px;
   font-family: var(--font-display);
   font-weight: 900;
   font-size: clamp(2.5rem, 6.2vw, 4.4rem);
@@ -479,12 +479,9 @@ code {
 .hero-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 12px;
+  gap: 16px;
 }
 
-.hero-fx-toggle {
-  margin-top: 14px;
-}
 
 /* ---------- 区块通用 ---------- */
 .section {
@@ -2198,7 +2195,7 @@ code {
 }
 
 /* =====================================================================
-   变幻 (Alter) 虚空元素样式扩展
+   變幻 (Alter) 虚空元素样式扩展
    - 虚空紫/青能量 + 传送门漩涡 + 相位残影 + 裂隙光效 + 传送门转场
    - 零外部依赖 / 仅动画 transform & opacity / hover 包裹 fine pointer
    ===================================================================== */
@@ -2275,8 +2272,7 @@ code {
 
   /* 传送门光幕扫掠 hover 特效（仅 transform） */
   .btn-void::after,
-  .btn-void-ghost::after,
-  .alter-stage-caption::after {
+  .btn-void-ghost::after {
     content: "";
     position: absolute;
     inset: -20% auto -20% -60%;
@@ -2287,8 +2283,7 @@ code {
   }
 
   .btn-void:hover::after,
-  .btn-void-ghost:hover::after,
-  .alter-stage-caption:hover::after {
+  .btn-void-ghost:hover::after {
     transform: translate3d(520%, 0, 0) skewX(-22deg);
     transition: transform 420ms var(--ease-snap);
   }
@@ -2387,7 +2382,7 @@ code {
   100% { transform: scale(4.2); opacity: 0; }
 }
 
-/* ---------- Hero 变幻虚空传送门漩涡 ---------- */
+/* ---------- Hero 變幻虚空传送门漩涡 ---------- */
 .hero-scrim {
   background:
     linear-gradient(90deg, rgba(11, 12, 14, 0.96) 0%, rgba(11, 12, 14, 0.88) 42%, rgba(11, 12, 14, 0.56) 72%, rgba(10, 8, 18, 0.86) 100%),
@@ -2414,165 +2409,15 @@ code {
 }
 
 .hero-inner {
-  padding: 40px 0 40px;
+  padding: 64px 0 60px;
 }
 
-.hero-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1.15fr) minmax(300px, 0.85fr);
-  gap: 28px 36px;
-  align-items: center;
-}
-
-.fx-toggle-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  min-height: 44px;
-  padding: 0 12px;
-  background: rgba(20, 16, 30, 0.88);
-  border: 1px solid rgba(139, 92, 246, 0.5);
-  color: var(--void-violet-ink);
-  font-family: var(--font-mono);
-  font-size: 0.78rem;
-  font-weight: 700;
-  cursor: pointer;
-  clip-path: var(--chamfer-sm);
-  transition: border-color var(--dur-hover) var(--ease-out), color var(--dur-hover) var(--ease-out);
-}
-
-.fx-toggle-btn:disabled {
-  opacity: 0.72;
-  cursor: not-allowed;
-}
-
-.fx-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--void-cyan-bright);
-}
-
-body[data-fx="reduced"] .fx-dot {
-  background: var(--text-dim);
-}
-
-body[data-fx="reduced"] .fx-toggle-btn {
-  color: var(--text-muted);
-  border-color: var(--line-strong);
-}
-
-/* 漩涡舞台 */
-.hero-alter-stage {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 12px;
-}
-
-.vortex-shell {
-  position: relative;
-  width: min(100%, 440px);
-  aspect-ratio: 1 / 1;
-  display: grid;
-  place-items: center;
-  overflow: visible;
-}
-
-.void-vortex-canvas {
-  position: absolute;
-  inset: -6%;
-  width: 112%;
-  height: 112%;
-  pointer-events: none;
-  z-index: 0;
-}
-
-.vortex-svg-rings {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
-  z-index: 1;
-  fill: none;
-}
-
-.ring-arc-violet {
-  stroke: rgba(168, 117, 255, 0.44);
-  stroke-width: 1.5;
-  stroke-dasharray: 96 34 44 28;
-}
-
-.ring-arc-cyan {
-  stroke: rgba(45, 226, 230, 0.5);
-  stroke-width: 1.8;
-  stroke-dasharray: 62 42 18 32;
-}
-
-.ring-shard-cyan {
-  fill: var(--void-cyan-bright);
-  opacity: 0.78;
-}
-
-.ring-shard-violet {
-  fill: var(--void-violet-bright);
-  opacity: 0.76;
-}
-
-.ring-shard-magenta {
-  fill: var(--void-magenta);
-  opacity: 0.74;
-}
-
-.ring-spin-cw,
-.ring-spin-ccw {
-  transform-origin: 200px 200px;
-}
-
-body:not([data-fx="reduced"]) .ring-spin-cw {
-  animation: vortexSpinCW 26s linear infinite;
-}
-
-body:not([data-fx="reduced"]) .ring-spin-ccw {
-  animation: vortexSpinCCW 19s linear infinite;
-}
-
-@keyframes vortexSpinCW {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
-}
-
-@keyframes vortexSpinCCW {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(-360deg); }
-}
-
-/* 立绘与相位残影 */
-.alter-figure {
-  position: relative;
-  width: 78%;
-  z-index: 2;
-  display: grid;
-  place-items: center;
-}
-
-.alter-main-img,
+/* 相位残影基础样式（资料区變幻专卡复用） */
 .alter-echo {
   grid-area: 1 / 1;
   width: 100%;
   height: auto;
   user-select: none;
-}
-
-.alter-main-img {
-  position: relative;
-  z-index: 2;
-  filter: drop-shadow(0 12px 24px rgba(10, 6, 22, 0.7));
-  transition: transform 280ms var(--ease-out);
-}
-
-.alter-echo {
   position: relative;
   z-index: 1;
   pointer-events: none;
@@ -2588,103 +2433,15 @@ body:not([data-fx="reduced"]) .ring-spin-ccw {
   filter: hue-rotate(250deg) saturate(1.7) brightness(1.02);
 }
 
-body:not([data-fx="reduced"]) .hero-alter-stage .alter-echo-cyan {
-  opacity: 0.28;
-  animation: phaseEchoCyan 5.4s ease-in-out infinite;
+/* 旋转动画（资料区专卡迷你传送门环复用） */
+@keyframes vortexSpinCW {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
 }
 
-body:not([data-fx="reduced"]) .hero-alter-stage .alter-echo-violet {
-  opacity: 0.26;
-  animation: phaseEchoViolet 5.4s ease-in-out infinite;
-}
-
-@keyframes phaseEchoCyan {
-  0%, 100% { transform: translate3d(-4px, -2px, 0) scale(1.005); opacity: 0.16; }
-  46%, 54% { transform: translate3d(-11px, 3px, 0) scale(1.015); opacity: 0.34; }
-}
-
-@keyframes phaseEchoViolet {
-  0%, 100% { transform: translate3d(5px, 2px, 0) scale(1.005); opacity: 0.14; }
-  46%, 54% { transform: translate3d(12px, -3px, 0) scale(1.015); opacity: 0.32; }
-}
-
-.vortex-cracks-fg {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  fill: none;
-  stroke-width: 1.6;
-  pointer-events: none;
-  z-index: 3;
-}
-
-.crack-cyan {
-  stroke: rgba(45, 226, 230, 0.72);
-}
-
-.crack-violet {
-  stroke: rgba(168, 117, 255, 0.72);
-}
-
-@media (hover: hover) and (pointer: fine) {
-  body:not([data-fx="reduced"]) .vortex-shell:hover .alter-main-img {
-    transform: translate3d(0, -4px, 0) scale(1.025);
-  }
-}
-
-.alter-stage-caption {
-  position: relative;
-  overflow: hidden;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 14px;
-  width: min(100%, 380px);
-  min-height: 52px;
-  padding: 8px 16px;
-  background: rgba(15, 12, 24, 0.92);
-  border: 1px solid rgba(139, 92, 246, 0.56);
-  border-left: 3px solid var(--void-cyan-bright);
-  color: var(--text);
-  text-align: left;
-  cursor: pointer;
-  clip-path: var(--chamfer-sm);
-  transition: border-color var(--dur-hover) var(--ease-out), background-color var(--dur-hover) var(--ease-out);
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .alter-stage-caption:hover {
-    border-color: var(--void-cyan-bright);
-    background: rgba(24, 18, 38, 0.96);
-  }
-}
-
-.caption-meta {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.caption-kicker {
-  font-size: 0.68rem;
-  color: var(--void-cyan-ink);
-}
-
-.caption-title {
-  font-size: 0.94rem;
-  font-weight: 800;
-}
-
-.caption-cta {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 0.8rem;
-  font-weight: 800;
-  color: var(--void-violet-ink);
-  white-space: nowrap;
+@keyframes vortexSpinCCW {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(-360deg); }
 }
 
 /* 底部警戒条融入虚空裂隙细带 */
@@ -2749,7 +2506,7 @@ body:not([data-fx="reduced"]) .hero-alter-stage .alter-echo-violet {
   }
 }
 
-/* ---------- 04 变幻 (Alter) 专属聚焦资料卡 ---------- */
+/* ---------- 04 變幻 (Alter) 专属聚焦资料卡 ---------- */
 .alter-spotlight-slot {
   margin-bottom: 18px;
 }
@@ -3079,7 +2836,7 @@ body:not([data-fx="reduced"]) .mini-portal-ring.is-b {
   padding-top: 4px;
 }
 
-/* ---------- 变幻专属详情弹窗 ---------- */
+/* ---------- 變幻专属详情弹窗 ---------- */
 .detail-dialog.is-alter-dialog {
   width: min(calc(100% - 24px), 620px);
   border-color: var(--void-cyan-bright);
@@ -3135,20 +2892,8 @@ body:not([data-fx="reduced"]) .mini-portal-ring.is-b {
   gap: 10px;
 }
 
-/* ---------- 变幻模块响应式与移动端降级 ---------- */
+/* ---------- 變幻模块响应式与移动端降级 ---------- */
 @media (max-width: 980px) {
-  .hero-grid {
-    grid-template-columns: 1fr;
-  }
-
-  .hero-alter-stage {
-    order: 2;
-  }
-
-  .vortex-shell {
-    width: min(88vw, 360px);
-  }
-
   .alter-featured-card {
     grid-template-columns: 1fr;
   }
@@ -3169,10 +2914,22 @@ body:not([data-fx="reduced"]) .mini-portal-ring.is-b {
     display: none;
   }
 
-  /* 移动端关闭立绘双重残影呼吸动画以省电并提升锐度 */
-  .hero-alter-stage .alter-echo,
+  /* 移动端关闭专卡立绘双重残影以省电并提升锐度 */
   .alter-card-figure .alter-echo {
     display: none;
+  }
+
+  /* Hero 移动端间距：logo 与按钮拉开，按钮间距匀为 14px */
+  .hero-inner {
+    padding: 48px 0 44px;
+  }
+
+  .hero-title {
+    margin-bottom: 36px;
+  }
+
+  .hero-actions {
+    gap: 14px;
   }
 }
 

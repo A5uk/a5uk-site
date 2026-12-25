@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="description" content="Apex Legends 个人站子页雏形：融入传奇「变幻」(Alter) 虚空传送门漩涡视觉与查证专卡，地图轮换置于首位，保留新闻热点事件聚合、个人战绩框架、武器资料卡与小工具候选。" />
+  <meta name="description" content="Apex Legends 个人站子页：地图轮换置于首位，含新闻热点事件聚合、个人战绩框架、传奇「變幻」(Alter) 查证专卡、武器资料卡与小工具候选。" />
   <meta name="theme-color" content="#0b0c0e" />
   <title>APEX HUB — 页面雏形</title>
   <link rel="icon" type="image/png" href="./assets/apex-logo-mini.png" />
@@ -48,7 +48,7 @@
   </div>
 
   <main id="main">
-    <!-- Hero 首屏：红黑竞技基底 + 变幻(Alter)虚空传送门漩涡视觉 -->
+    <!-- Hero 首屏：白红 logo + 三个入口按钮（變幻立绘舞台已按用户要求移除，专卡在资料区） -->
     <section class="hero" aria-label="页面概览">
       <div class="hero-media" aria-hidden="true">
         <img src="./assets/hero-keyart.jpg" alt="" width="1600" height="900" decoding="async" />
@@ -62,84 +62,33 @@
       </svg>
 
       <div class="container hero-inner">
-        <div class="hero-grid">
-          <div class="hero-copy">
-            <h1 class="hero-title" aria-label="Apex Legends">
-              <span>APEX</span>
-              <span class="accent-red">LEGENDS</span>
-            </h1>
+        <div class="hero-copy">
+          <h1 class="hero-title" aria-label="Apex Legends">
+            <span>APEX</span>
+            <span class="accent-red">LEGENDS</span>
+          </h1>
 
-            <div class="hero-actions">
-              <a class="btn btn-primary" href="#rotation">
-                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-                  <path d="M12 3c.5 3.5-1.5 5-1.5 7.5A3.5 3.5 0 0014 14c1.2 0 2.2-.6 2.8-1.5.8 1.2 1.2 2.4 1.2 3.5A6 6 0 116 16c0-3.2 2.2-5.7 3.8-7.6.8-.9 1.7-2.6 2.2-5.4z" />
-                </svg>
-                <span>查看地图轮换</span>
-              </a>
-              <button type="button" class="btn btn-void" data-portal-jump="alter-card">
-                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-                  <ellipse cx="12" cy="12" rx="7" ry="10" />
-                  <path d="M12 6c2 2 2 10 0 12M7.5 12h9" />
-                </svg>
-                <span>虚空穿越：变幻档案</span>
-              </button>
-              <a class="btn btn-ghost" href="#news">
-                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-                  <circle cx="12" cy="12" r="9" />
-                  <path d="M12 7v5l3 2" />
-                </svg>
-                <span>新闻热点</span>
-              </a>
-            </div>
-
-            <button type="button" class="fx-toggle-btn hero-fx-toggle" id="fx-toggle-btn" aria-pressed="false" aria-label="切换动效">
-              <span class="fx-dot" aria-hidden="true"></span>
-              <span id="fx-toggle-label">完整动效</span>
-            </button>
-          </div>
-
-          <!-- 右侧：变幻(Alter) 虚空传送门漩涡舞台（Canvas 2D + SVG 裂隙环 + 相位残影） -->
-          <div class="hero-alter-stage">
-            <div class="vortex-shell" id="hero-vortex-shell">
-              <canvas class="void-vortex-canvas" id="void-vortex-canvas" width="520" height="520" aria-hidden="true"></canvas>
-
-              <svg class="vortex-svg-rings" viewBox="0 0 400 400" aria-hidden="true">
-                <g class="ring-spin-cw">
-                  <circle cx="200" cy="200" r="176" class="ring-arc-violet" />
-                  <path d="M200 12l6 12-6 12-6-12z" class="ring-shard-cyan" />
-                  <path d="M200 364l6 12-6 12-6-12z" class="ring-shard-violet" />
-                </g>
-                <g class="ring-spin-ccw">
-                  <circle cx="200" cy="200" r="148" class="ring-arc-cyan" />
-                  <path d="M40 200l12-5 12 5-12 5z" class="ring-shard-magenta" />
-                  <path d="M336 200l12-5 12 5-12 5z" class="ring-shard-cyan" />
-                </g>
+          <div class="hero-actions">
+            <a class="btn btn-primary" href="#rotation">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M12 3c.5 3.5-1.5 5-1.5 7.5A3.5 3.5 0 0014 14c1.2 0 2.2-.6 2.8-1.5.8 1.2 1.2 2.4 1.2 3.5A6 6 0 116 16c0-3.2 2.2-5.7 3.8-7.6.8-.9 1.7-2.6 2.2-5.4z" />
               </svg>
-
-              <div class="alter-figure">
-                <img class="alter-echo alter-echo-cyan" src="./assets/alter-portrait.png" alt="" width="540" height="604" aria-hidden="true" decoding="async" />
-                <img class="alter-echo alter-echo-violet" src="./assets/alter-portrait.png" alt="" width="540" height="604" aria-hidden="true" decoding="async" />
-                <img class="alter-main-img" src="./assets/alter-portrait.png" alt="Apex 传奇「变幻」(Alter) 官方立绘" width="540" height="604" decoding="async" />
-              </div>
-
-              <svg class="vortex-cracks-fg" viewBox="0 0 400 400" aria-hidden="true">
-                <path class="crack-cyan" d="M32 108l42 18 14 24" />
-                <path class="crack-violet" d="M366 286l-44-12-22-26" />
+              <span>查看地图轮换</span>
+            </a>
+            <button type="button" class="btn btn-void" data-portal-jump="alter-card">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                <ellipse cx="12" cy="12" rx="7" ry="10" />
+                <path d="M12 6c2 2 2 10 0 12M7.5 12h9" />
               </svg>
-            </div>
-
-            <button type="button" class="alter-stage-caption" data-portal-jump="alter-card">
-              <span class="caption-meta">
-                <span class="mono-label caption-kicker">VOID BREACHER // S21</span>
-                <strong class="caption-title">变幻 ALTER · 虚空突破者</strong>
-              </span>
-              <span class="caption-cta">
-                <span>档案</span>
-                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-                  <path d="M5 12h14M13 6l6 6-6 6" />
-                </svg>
-              </span>
+              <span>虚空穿越：變幻档案</span>
             </button>
+            <a class="btn btn-ghost" href="#news">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                <circle cx="12" cy="12" r="9" />
+                <path d="M12 7v5l3 2" />
+              </svg>
+              <span>新闻热点</span>
+            </a>
           </div>
         </div>
       </div>
@@ -154,7 +103,7 @@
           <div class="section-kicker">
             <span class="section-num">01</span>
             <span>MAP ROTATION</span>
-            <span class="sample-badge">示例数据</span>
+            <span class="sample-badge" id="rotation-source-badge">实时轮换加载中…</span>
           </div>
           <div class="section-title-row">
             <h2 id="heading-rotation">地图轮换</h2>
@@ -170,27 +119,27 @@
           <!-- 当前地图大卡 -->
           <article class="map-card map-card-current" aria-live="polite">
             <div class="map-bg">
-              <img id="current-map-img" src="./assets/map-worlds-edge.jpg" alt="世界边缘地图全景" width="1280" height="400" />
+              <img id="current-map-img" src="./assets/map-worlds-edge.jpg" alt="世界邊緣地图全景" width="1280" height="400" />
               <div class="map-scrim"></div>
             </div>
             <div class="map-content">
               <div class="map-top">
-                <span class="status-pill is-live">
+                <span class="status-pill is-live" id="rotation-status-pill">
                   <span class="status-dot" aria-hidden="true"></span>
-                  当前轮换（示例）
+                  当前轮换
                 </span>
                 <span class="map-code mono-label" id="current-map-code">MAP // WE-01</span>
               </div>
 
               <div class="map-bottom">
                 <div class="map-identity">
-                  <h3 class="map-name" id="current-map-name">世界边缘</h3>
+                  <h3 class="map-name" id="current-map-name">世界邊緣</h3>
                   <p class="map-en" id="current-map-en">World's Edge</p>
                   <p class="map-note" id="current-map-note">高落差山地与冰火裂谷交界，核心交战区节奏快。</p>
                 </div>
 
                 <div class="timer-block">
-                  <span class="timer-label">演示剩余时间</span>
+                  <span class="timer-label" id="rotation-timer-label">剩余时间</span>
                   <div class="timer-value mono-label" id="rotation-timer">00:42:18</div>
                   <div class="progress-track" aria-hidden="true">
                     <div class="progress-fill" id="rotation-progress"></div>
@@ -203,16 +152,16 @@
           <!-- 下一张地图 -->
           <article class="map-card map-card-next">
             <div class="map-bg">
-              <img id="next-map-img" src="./assets/map-storm-point.jpg" alt="风暴点地图全景" width="1280" height="400" />
+              <img id="next-map-img" src="./assets/map-storm-point.jpg" alt="暴風點地图全景" width="1280" height="400" />
               <div class="map-scrim map-scrim-strong"></div>
             </div>
             <div class="map-content map-content-compact">
               <div class="map-top">
-                <span class="status-pill">下一张（示例）</span>
+                <span class="status-pill" id="rotation-next-pill">下一张</span>
                 <span class="map-code mono-label" id="next-map-window">预计 +42m 后</span>
               </div>
               <div class="map-next-info">
-                <h3 class="map-name-sm" id="next-map-name">风暴点</h3>
+                <h3 class="map-name-sm" id="next-map-name">暴風點</h3>
                 <p class="map-en" id="next-map-en">Storm Point</p>
                 <p class="map-next-meta" id="next-map-meta">示例持续时长：90 分钟</p>
               </div>
@@ -231,7 +180,7 @@
           </div>
         </div>
 
-        <!-- 预留 API 接入说明 -->
+        <!-- 轮换数据来源说明 -->
         <details class="api-panel">
           <summary class="api-summary">
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
@@ -239,24 +188,14 @@
               <path d="M16 9l3 3-3 3" />
               <path d="M14 5l-4 14" />
             </svg>
-            <span>预留 API 接入说明（当前未联网请求）</span>
+            <span>轮换数据来源说明</span>
             <svg class="icon chevron" viewBox="0 0 24 24" aria-hidden="true">
               <path d="M6 9l6 6 6-6" />
             </svg>
           </summary>
           <div class="api-body">
-            <p>
-              推荐数据源：社区非官方状态接口 <code>https://api.apexlegendsstatus.com/maprotation?version=2</code>（原 <code>mozambiquehe.re</code>，需免费申请 Key）。
-              <strong>安全提示：</strong>纯静态页面不要直接把 API Key 写进前端 JS；后续可通过 Cloudflare Worker 代理、或定时 GitHub Action 生成静态 <code>rotation.json</code> 供本页读取。
-            </p>
-            <pre class="code-block"><code>// 预留挂接点：public/apex/app.js -&gt; loadRotationData()
-// 目标字段映射（version=2 返回示例结构）：
-{
-  "battle_royal": { "current": { "map": "...", "remainingSecs": 0 }, "next": { "map": "..." } },
-  "ranked":       { "current": { "map": "...", "readableEnd": "..." }, "next": { "map": "..." } },
-  "control":      { "current": { "map": "...", "duration": 900 }, "next": { "map": "..." } }
-}</code></pre>
-            <p class="api-hint">当前演示倒计时仅在浏览器本地递减，刷新即重置；接入真实 JSON 后可自动替换为真实 UTC 时间戳倒计时。</p>
+            <p id="rotation-attribution">数据来源：apexlegendsstatus.com（排位交叉校验：apexranked.com）。页面经本站服务端代理 <code>/apex/api/rotation</code> 读取实时轮换并缓存，倒计时按真实起止时间戳在本地计算；接口暂不可用时自动回退示例数据并明确标注。</p>
+            <p class="api-hint">社区非官方数据，可能与游戏内有短暂延迟，请以游戏内为准。</p>
           </div>
         </details>
       </div>
@@ -497,7 +436,7 @@ node scripts/fetch-news.mjs --dry-run    # 仅测试抓取与分类，不覆盖�
           <div class="section-kicker">
             <span class="section-num">04</span>
             <span>CODEX PREVIEW</span>
-            <span class="sample-badge">变幻专卡已查证 · 其余为示例数据</span>
+            <span class="sample-badge">變幻专卡已查证 · 其余为示例数据</span>
           </div>
           <div class="section-title-row">
             <h2 id="heading-catalog">传奇与武器资料卡</h2>
@@ -536,7 +475,7 @@ node scripts/fetch-news.mjs --dry-run    # 仅测试抓取与分类，不覆盖�
 
         <p class="catalog-meta muted" id="catalog-count" aria-live="polite"></p>
 
-        <!-- 变幻 (Alter) 专属聚焦资料卡插槽（仅传奇 Tab 且筛选匹配时显示） -->
+        <!-- 變幻 (Alter) 专属聚焦资料卡插槽（仅传奇 Tab 且筛选匹配时显示） -->
         <div class="alter-spotlight-slot" id="alter-spotlight-slot"></div>
 
         <!-- 卡片网格 -->
@@ -550,7 +489,7 @@ node scripts/fetch-news.mjs --dry-run    # 仅测试抓取与分类，不覆盖�
         </div>
 
         <p class="section-footnote">
-          说明：「变幻」(Alter) 专卡使用 EA 官方公开立绘（本地下载于 <code>./assets/</code>）与查证技能说明，具体数值与升级天赋请以游戏最新补丁为准；其余传奇卡使用几何 SVG 职能徽章占位，武器卡使用本地绘制的极简 SVG 线稿剪影占位（详见 <code>素材清单.md</code> 与 <code>变幻元素说明.md</code>）。
+          说明：「變幻」(Alter) 专卡使用 EA 官方公开立绘（本地下载于 <code>./assets/</code>）与查证技能说明，具体数值与升级天赋请以游戏最新补丁为准；其余传奇卡使用几何 SVG 职能徽章占位，武器卡使用本地绘制的极简 SVG 线稿剪影占位（详见 <code>素材清单.md</code> 与 <code>变幻元素说明.md</code>）。
         </p>
       </div>
     </section>
@@ -634,12 +573,12 @@ node scripts/fetch-news.mjs --dry-run    # 仅测试抓取与分类，不覆盖�
               <label class="slot-select">
                 <span>目标地图</span>
                 <select class="input-control select-control" id="drop-map-select" aria-label="选择目标地图">
-                  <option value="worlds-edge">世界边缘 World's Edge</option>
-                  <option value="storm-point">风暴点 Storm Point</option>
-                  <option value="kings-canyon">诸王峡谷 Kings Canyon</option>
-                  <option value="olympus">奥林匹斯 Olympus</option>
-                  <option value="broken-moon">残月 Broken Moon</option>
-                  <option value="e-district">电子区 E-District</option>
+                  <option value="worlds-edge">世界邊緣 World's Edge</option>
+                  <option value="storm-point">暴風點 Storm Point</option>
+                  <option value="kings-canyon">王者峽谷 Kings Canyon</option>
+                  <option value="olympus">奧林匹斯 Olympus</option>
+                  <option value="broken-moon">殘月 Broken Moon</option>
+                  <option value="e-district">電流區 E-District</option>
                 </select>
               </label>
               <button type="button" class="btn btn-primary" id="roll-drop-btn">
@@ -721,13 +660,13 @@ node scripts/fetch-news.mjs --dry-run    # 仅测试抓取与分类，不覆盖�
         <img class="footer-mark" src="./assets/apex-logo-mini.png" alt="Apex Legends 图标" width="24" height="24" />
         <div>
           <strong>APEX HUB 页面雏形</strong>
-          <p class="muted">个人站非商用静态原型 · 热点为 2026-12-25 核实之示例摘要，轮换/战绩/武器数值均为示例数据。</p>
+          <p class="muted">个人站非商用静态原型 · 热点为 2026-12-25 核实之示例摘要，轮换为实时数据（来源 apexlegendsstatus.com），战绩/武器数值均为示例数据。</p>
         </div>
       </div>
 
       <div class="footer-note">
         <p class="muted">
-          Apex Legends 徽标、官方地图/主视觉原画与变幻 (Alter) 立绘/动作图版权归 Electronic Arts Inc. / Respawn Entertainment 所有，仅作个人学习与原型占位展示，未获官方背书或授权；完整来源、版权说明与性能降级策略见仓库 <code>素材清单.md</code> 及 <code>变幻元素说明.md</code>。
+          Apex Legends 徽标、官方地图/主视觉原画与變幻 (Alter) 立绘/动作图版权归 Electronic Arts Inc. / Respawn Entertainment 所有，仅作个人学习与原型占位展示，未获官方背书或授权；完整来源、版权说明与性能降级策略见仓库 <code>素材清单.md</code> 及 <code>变幻元素说明.md</code>。
         </p>
         <div class="footer-links">
           <a href="../">返回个人站首页</a>
