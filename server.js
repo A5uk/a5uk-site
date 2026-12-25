@@ -531,9 +531,15 @@ function checkSameOrigin(req) {
     return false;
   }
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+  const candidates = [];
   const host = typeof req.headers['host'] === 'string' ? req.headers['host'].trim().toLowerCase() : '';
-  if (!host) return false;
-  return parsed.host.toLowerCase() === host;
+  if (host) candidates.push(host);
+  const xfHost = req.headers['x-forwarded-host'];
+  if (typeof xfHost === 'string' && xfHost.trim() !== '') {
+    candidates.push(xfHost.split(',')[0].trim().toLowerCase());
+  }
+  if (candidates.length === 0) return false;
+  return candidates.includes(parsed.host.toLowerCase());
 }
 
 function checkAuth(req, ip) {
