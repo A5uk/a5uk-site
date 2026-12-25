@@ -7,7 +7,7 @@
   <meta name="theme-color" content="#0b0c0e" />
   <title>APEX HUB — 页面雏形</title>
   <link rel="icon" type="image/png" href="./assets/apex-logo-mini.png" />
-  <link rel="stylesheet" href="./style.css?v=20261225-2020" />
+  <link rel="stylesheet" href="./style.css?v=20261225-2030" />
 </head>
 <body>
   <a class="skip-link" href="#main">跳至主要内容</a>
@@ -39,12 +39,10 @@
     <div class="rift-scroll-progress" aria-hidden="true"></div>
   </header>
 
-  <!-- 相位传送门跃迁转场层（仅在点击跃迁按钮且允许动效时触发） -->
+  <!-- 虚空裂隙转场层：两片锯齿暗幕合拢遮住跳转、再撕开露出目标（仅允许动效时触发） -->
   <div class="portal-warp" id="portal-warp" aria-hidden="true">
-    <div class="portal-warp-flash"></div>
-    <div class="portal-warp-ring is-outer"></div>
-    <div class="portal-warp-ring is-mid"></div>
-    <div class="portal-warp-ring is-core"></div>
+    <div class="rift-panel is-left"></div>
+    <div class="rift-panel is-right"></div>
   </div>
 
   <main id="main">
@@ -667,6 +665,6 @@ node scripts/fetch-news.mjs --dry-run    # 仅测试抓取与分类，不覆盖�
   </footer>
 
   <script src="./app.js?v=20261225-2020" defer></script>
-  <script src="./alter.js?v=20261225-2020" defer></script>
+  <script src="./alter.js?v=20261225-2030" defer></script>
 </body>
 </html>
