@@ -4,13 +4,23 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="color-scheme" content="dark" />
+  <meta name="theme-color" content="#0c1218" />
+  <meta name="robots" content="noindex, nofollow" />
+  <meta name="description" content="AALC 纯内存远程状态控制台，需访问口令验证进入。" />
+  <meta property="og:type" content="website" />
+  <meta property="og:locale" content="zh_CN" />
+  <meta property="og:site_name" content="A5uk" />
+  <meta property="og:title" content="AALC 控制台 — A5uk" />
+  <meta property="og:description" content="极简纯内存远程状态控制台，需访问口令验证进入。" />
+  <meta name="twitter:card" content="summary" />
   <title>AALC 控制台 — A5uk</title>
   <link rel="icon" type="image/svg+xml" href="../favicon.svg" />
   <link rel="stylesheet" href="../styles.css" />
 </head>
-<body>
+<body data-theme="aalc">
+  <a class="skip-link" href="#console-main">跳至控制台内容</a>
   <div class="shell shell-narrow">
-    <header class="site-header">
+    <header class="site-header anim-in">
       <div class="header-left">
         <a class="back-link" href="../" aria-label="返回首页">
           <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -18,15 +28,32 @@
           </svg>
           <span>首页</span>
         </a>
-        <h1 class="console-title">AALC 控制台</h1>
+        <div class="console-heading">
+          <span class="bus-plate" aria-hidden="true">BUS-02</span>
+          <h1 class="console-title">AALC 控制台</h1>
+        </div>
       </div>
-      <span id="onlineBadge" class="badge">
+      <span id="onlineBadge" class="badge is-loading" aria-live="polite">
         <span class="badge-dot" aria-hidden="true"></span>
         <span id="onlineBadgeText">检测中</span>
       </span>
     </header>
 
-    <main class="console-main">
+    <main id="console-main" class="console-main">
+      <!-- 初始会话检测占位（避免首屏空白闪烁） -->
+      <section id="bootPanel" class="panel boot-panel anim-in delay-1" role="status" aria-live="polite">
+        <div class="boot-row">
+          <span class="boot-spinner" aria-hidden="true"></span>
+          <div class="boot-copy">
+            <div class="boot-title">正在检测会话状态</div>
+            <div class="boot-sub">连接节点并校验服务端配置…</div>
+          </div>
+        </div>
+        <div class="boot-track" aria-hidden="true">
+          <span class="boot-bar"></span>
+        </div>
+      </section>
+
       <!-- 未配置环境变量提示 -->
       <section id="unconfiguredPanel" class="panel hidden" aria-live="polite">
         <div class="notice bad">
@@ -46,7 +73,7 @@
               <polyline points="23 4 23 10 17 10" />
               <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
             </svg>
-            <span>重新检查配置</span>
+            <span class="btn-label">重新检查配置</span>
           </button>
         </div>
       </section>
@@ -55,27 +82,39 @@
       <section id="authPanel" class="panel auth-panel hidden" aria-label="口令验证">
         <div class="panel-head">
           <span class="panel-title">
+            <span class="station-code" aria-hidden="true">00</span>
             <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <rect x="3" y="11" width="18" height="11" rx="2" />
               <path d="M7 11V7a5 5 0 0 1 10 0v4" />
             </svg>
             <span>访问验证</span>
           </span>
-          <span class="panel-meta">TOKEN AUTH</span>
+          <span class="panel-meta">GATE // TOKEN</span>
         </div>
         <p class="auth-desc">
           输入与服务端环境变量 <code>AALC_REMOTE_TOKEN</code> 一致的口令。验证通过后仅签发内存态 <code>HttpOnly</code> 会话 Cookie，口令不会写入浏览器存储。
         </p>
         <form id="loginForm" autocomplete="off">
           <label class="field-label" for="tokenInput">AALC_REMOTE_TOKEN</label>
-          <input id="tokenInput" class="text-input" type="password" placeholder="请输入至少 16 位访问口令" autocomplete="off" required />
+          <input
+            id="tokenInput"
+            class="text-input"
+            type="password"
+            placeholder="请输入至少 16 位访问口令"
+            autocomplete="off"
+            autocapitalize="off"
+            autocorrect="off"
+            spellcheck="false"
+            enterkeyhint="go"
+            required
+          />
           <button id="loginBtn" type="submit" class="btn btn-primary w-full">
             <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4" />
               <polyline points="10 17 15 12 10 7" />
               <line x1="15" y1="12" x2="3" y2="12" />
             </svg>
-            <span>进入控制台</span>
+            <span class="btn-label">进入控制台</span>
           </button>
         </form>
         <div id="authMsg" class="msg" role="status" aria-live="polite"></div>
@@ -87,6 +126,7 @@
         <section class="panel" aria-label="实时状态">
           <div class="panel-head">
             <span class="panel-title">
+              <span class="station-code" aria-hidden="true">01</span>
               <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
               </svg>
@@ -95,24 +135,55 @@
             <span id="lastSeen" class="panel-meta">尚未上报</span>
           </div>
 
+          <div class="route-strip" id="routeStrip" aria-label="运行链路状态">
+            <div class="route-node" id="routeNodeAgent" data-state="idle">
+              <span class="route-dot" aria-hidden="true"></span>
+              <span class="route-code">01</span>
+              <span class="route-label">代理</span>
+              <span id="routeSubAgent" class="route-sub">待报</span>
+            </div>
+            <div class="route-link" id="routeLink1" data-state="idle" aria-hidden="true"></div>
+            <div class="route-node" id="routeNodeGame" data-state="idle">
+              <span class="route-dot" aria-hidden="true"></span>
+              <span class="route-code">02</span>
+              <span class="route-label">游戏</span>
+              <span id="routeSubGame" class="route-sub">--</span>
+            </div>
+            <div class="route-link" id="routeLink2" data-state="idle" aria-hidden="true"></div>
+            <div class="route-node" id="routeNodeAalc" data-state="idle">
+              <span class="route-dot" aria-hidden="true"></span>
+              <span class="route-code">03</span>
+              <span class="route-label">AALC</span>
+              <span id="routeSubAalc" class="route-sub">--</span>
+            </div>
+            <div class="route-link" id="routeLink3" data-state="idle" aria-hidden="true"></div>
+            <div class="route-node" id="routeNodeMirror" data-state="idle">
+              <span class="route-dot" aria-hidden="true"></span>
+              <span class="route-code">04</span>
+              <span class="route-label">镜牢</span>
+              <span id="routeSubMirror" class="route-sub">--</span>
+            </div>
+          </div>
+
           <div class="stat-grid">
-            <div class="stat">
+            <div class="stat stat-primary" id="statAalc">
               <div class="stat-k">AALC 存活</div>
               <div id="vAalc" class="stat-v">--</div>
             </div>
-            <div class="stat">
+            <div class="stat stat-primary" id="statGame">
               <div class="stat-k">游戏进程</div>
               <div id="vGame" class="stat-v">--</div>
             </div>
-            <div class="stat">
+            <div class="stat stat-primary" id="statCount">
               <div class="stat-k">完成 / 目标</div>
               <div id="vCount" class="stat-v">--</div>
+              <progress id="vProgress" class="stat-progress hidden" value="0" max="100" aria-label="完成进度"></progress>
             </div>
             <div class="stat">
               <div class="stat-k">平均耗时（去重）</div>
               <div id="vAvg" class="stat-v">--</div>
             </div>
-            <div class="stat">
+            <div class="stat" id="statLogAge">
               <div class="stat-k">日志距今</div>
               <div id="vLogAge" class="stat-v">--</div>
               <div id="vLogTime" class="stat-sub">--</div>
@@ -124,11 +195,11 @@
           </div>
 
           <div class="meta-row">
-            <span id="vMode">模式：--</span>
-            <span id="vPending">待执行：无</span>
+            <span id="vMode" class="meta-item">模式：--</span>
+            <span id="vPending" class="meta-item">待执行：无</span>
           </div>
           <div class="meta-row" id="vCmdResultRow">
-            <span id="vCmdResult">最近回执：--</span>
+            <span id="vCmdResult" class="meta-item meta-result">最近回执：--</span>
           </div>
         </section>
 
@@ -136,6 +207,7 @@
         <section class="panel" aria-label="远程指令">
           <div class="panel-head">
             <span class="panel-title">
+              <span class="station-code" aria-hidden="true">02</span>
               <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <polyline points="4 17 10 11 4 5" />
                 <line x1="12" y1="19" x2="20" y2="19" />
@@ -150,20 +222,20 @@
               <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <polygon points="6 4 20 12 6 20 6 4" />
               </svg>
-              <span>开始运行</span>
+              <span class="btn-label">开始运行</span>
             </button>
             <button type="button" class="btn" data-action="stop">
               <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <rect x="6" y="6" width="12" height="12" rx="1" />
               </svg>
-              <span>停止 AALC</span>
+              <span class="btn-label">停止 AALC</span>
             </button>
             <button type="button" class="btn btn-warn" data-action="restart_aalc">
               <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <polyline points="23 4 23 10 17 10" />
                 <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
               </svg>
-              <span>轻救 · 重启 AALC</span>
+              <span class="btn-label">轻救 · 重启 AALC</span>
             </button>
             <button type="button" class="btn btn-danger" data-action="rescue_all">
               <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -171,14 +243,14 @@
                 <line x1="12" y1="9" x2="12" y2="13" />
                 <line x1="12" y1="17" x2="12.01" y2="17" />
               </svg>
-              <span>重救 · 重启游戏+AALC</span>
+              <span class="btn-label">重救 · 重启游戏+AALC</span>
             </button>
             <button type="button" class="btn btn-full" data-action="screenshot">
               <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
                 <circle cx="12" cy="13" r="4" />
               </svg>
-              <span>截取当前画面（按需上传 ≤ 350KB）</span>
+              <span class="btn-label">截取当前画面（按需上传 ≤ 350KB）</span>
             </button>
           </div>
 
@@ -195,6 +267,16 @@
 
         <!-- 自动重救开关（默认关） -->
         <section class="panel" aria-label="自动重救策略">
+          <div class="panel-head">
+            <span class="panel-title">
+              <span class="station-code" aria-hidden="true">03</span>
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+              </svg>
+              <span>自动重救策略</span>
+            </span>
+            <span class="panel-meta">FAILSAFE</span>
+          </div>
           <div class="switch-row">
             <div class="switch-info">
               <div class="switch-label">自动重救（默认关）</div>
@@ -211,8 +293,8 @@
               aria-label="切换自动重救"
             ></button>
           </div>
-          <div id="autoRescueConfirm" class="confirm-bar hidden">
-            <span class="confirm-text">确认开启自动重救？代理检测到疑似卡死时将自动强杀并重启游戏与 AALC。</span>
+          <div id="autoRescueConfirm" class="confirm-bar is-warn hidden" role="alertdialog" aria-labelledby="arConfirmText">
+            <span id="arConfirmText" class="confirm-text">确认开启自动重救？代理检测到疑似卡死时将自动强杀并重启游戏与 AALC。</span>
             <div class="confirm-actions">
               <button id="arCancelBtn" type="button" class="btn btn-sm btn-ghost">取消</button>
               <button id="arConfirmBtn" type="button" class="btn btn-sm btn-warn">确认开启</button>
@@ -225,6 +307,7 @@
         <section class="panel" aria-label="按需画面">
           <div class="panel-head">
             <span class="panel-title">
+              <span class="station-code" aria-hidden="true">04</span>
               <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <rect x="3" y="3" width="18" height="18" rx="2" />
                 <circle cx="8.5" cy="8.5" r="1.5" />
@@ -241,14 +324,14 @@
                 <polyline points="7 10 12 15 17 10" />
                 <line x1="12" y1="15" x2="12" y2="3" />
               </svg>
-              <span>加载最新截图</span>
+              <span class="btn-label">加载最新截图</span>
             </button>
             <button id="clearShotBtn" type="button" class="btn btn-sm btn-ghost hidden">
               <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <line x1="18" y1="6" x2="6" y2="18" />
                 <line x1="6" y1="6" x2="18" y2="18" />
               </svg>
-              <span>收起画面</span>
+              <span class="btn-label">收起画面</span>
             </button>
           </div>
           <div id="shotWrap" class="shot-wrap">
@@ -261,6 +344,7 @@
         <section class="panel" aria-label="日志尾行">
           <div class="panel-head">
             <span class="panel-title">
+              <span class="station-code" aria-hidden="true">05</span>
               <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
                 <polyline points="14 2 14 8 20 8" />
@@ -269,20 +353,53 @@
               </svg>
               <span>最近日志</span>
             </span>
-            <button id="refreshBtn" type="button" class="text-action">
-              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <polyline points="23 4 23 10 17 10" />
-                <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
-              </svg>
-              <span>立即刷新</span>
-            </button>
+            <div class="panel-head-right">
+              <span id="logCount" class="panel-meta">0 行</span>
+              <button id="refreshBtn" type="button" class="text-action">
+                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="23 4 23 10 17 10" />
+                  <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
+                </svg>
+                <span class="btn-label">立即刷新</span>
+              </button>
+            </div>
           </div>
-          <pre id="logPre" class="log-pre">暂无数据</pre>
+          <div id="logPre" class="log-pre" role="log" aria-label="最近日志尾行">
+            <div class="log-empty">暂无数据</div>
+          </div>
+        </section>
+
+        <!-- 网页配置（暂未开放占位） -->
+        <section class="panel" aria-label="网页配置">
+          <div class="panel-head">
+            <span class="panel-title">
+              <span class="station-code" aria-hidden="true">06</span>
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="4" y1="21" x2="4" y2="14" />
+                <line x1="4" y1="10" x2="4" y2="3" />
+                <line x1="12" y1="21" x2="12" y2="12" />
+                <line x1="12" y1="8" x2="12" y2="3" />
+                <line x1="20" y1="21" x2="20" y2="16" />
+                <line x1="20" y1="12" x2="20" y2="3" />
+                <line x1="1" y1="14" x2="7" y2="14" />
+                <line x1="9" y1="8" x2="15" y2="8" />
+                <line x1="17" y1="16" x2="23" y2="16" />
+              </svg>
+              <span>网页配置</span>
+            </span>
+            <span class="panel-meta">CONFIG</span>
+          </div>
+          <p class="auth-desc">
+            暂未开放。预设切换、镜牢把数等配置后续在此调整；当前请在电脑端本地切换。
+          </p>
+          <button type="button" class="btn btn-sm" disabled aria-disabled="true">
+            <span class="btn-label">暂未开放</span>
+          </button>
         </section>
       </div>
     </main>
 
-    <footer class="site-footer">
+    <footer class="site-footer anim-in delay-3">
       <span id="footerHint">纯内存态 · 容器重启后自动清零</span>
       <button id="logoutBtn" type="button" class="text-action hidden">
         <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">

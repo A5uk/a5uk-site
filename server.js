@@ -135,7 +135,27 @@ const STATIC_ROUTES = new Map([
   [`${BASE_PATH}/`, loadStaticAsset('aalc/index.html', 'text/html; charset=utf-8', 'no-store')],
   [`${BASE_PATH}/index.html`, loadStaticAsset('aalc/index.html', 'text/html; charset=utf-8', 'no-store')],
   [`${BASE_PATH}/aalc.js`, loadStaticAsset('aalc/aalc.js', 'application/javascript; charset=utf-8', 'no-cache')],
+  // Apex 子页（显式逐文件白名单；loadStaticAsset 内含路径穿越与符号链接防护）
+  ['/apex/', loadStaticAsset('apex/index.html', 'text/html; charset=utf-8', 'no-store')],
+  ['/apex/index.html', loadStaticAsset('apex/index.html', 'text/html; charset=utf-8', 'no-store')],
+  ['/apex/style.css', loadStaticAsset('apex/style.css', 'text/css; charset=utf-8', 'no-cache')],
+  ['/apex/app.js', loadStaticAsset('apex/app.js', 'application/javascript; charset=utf-8', 'no-cache')],
+  ['/apex/alter.js', loadStaticAsset('apex/alter.js', 'application/javascript; charset=utf-8', 'no-cache')],
+  ['/apex/news.json', loadStaticAsset('apex/news.json', 'application/json; charset=utf-8', 'no-cache')],
+  ['/apex/assets/apex-logo.svg', loadStaticAsset('apex/assets/apex-logo.svg', 'image/svg+xml; charset=utf-8', 'public, max-age=3600')],
+  ['/apex/assets/apex-logo-mini.png', loadStaticAsset('apex/assets/apex-logo-mini.png', 'image/png', 'public, max-age=3600')],
+  ['/apex/assets/hero-keyart.jpg', loadStaticAsset('apex/assets/hero-keyart.jpg', 'image/jpeg', 'public, max-age=3600')],
+  ['/apex/assets/alter-portrait.png', loadStaticAsset('apex/assets/alter-portrait.png', 'image/png', 'public, max-age=3600')],
+  ['/apex/assets/alter-vs-wraith.jpg', loadStaticAsset('apex/assets/alter-vs-wraith.jpg', 'image/jpeg', 'public, max-age=3600')],
+  ['/apex/assets/map-broken-moon.jpg', loadStaticAsset('apex/assets/map-broken-moon.jpg', 'image/jpeg', 'public, max-age=3600')],
+  ['/apex/assets/map-e-district.jpg', loadStaticAsset('apex/assets/map-e-district.jpg', 'image/jpeg', 'public, max-age=3600')],
+  ['/apex/assets/map-kings-canyon.jpg', loadStaticAsset('apex/assets/map-kings-canyon.jpg', 'image/jpeg', 'public, max-age=3600')],
+  ['/apex/assets/map-olympus.jpg', loadStaticAsset('apex/assets/map-olympus.jpg', 'image/jpeg', 'public, max-age=3600')],
+  ['/apex/assets/map-storm-point.jpg', loadStaticAsset('apex/assets/map-storm-point.jpg', 'image/jpeg', 'public, max-age=3600')],
+  ['/apex/assets/map-worlds-edge.jpg', loadStaticAsset('apex/assets/map-worlds-edge.jpg', 'image/jpeg', 'public, max-age=3600')],
 ]);
+
+const NOT_FOUND_PAGE = loadStaticAsset('404.html', 'text/html; charset=utf-8', 'no-store');
 
 // ---------- 内存态数据 ----------
 
@@ -1092,6 +1112,17 @@ async function handleRequest(req, res) {
     return;
   }
 
+  // /apex -> /apex/ 固定重定向（不透传查询串）
+  if (pathname === '/apex' && (method === 'GET' || isHead)) {
+    res.writeHead(302, {
+      ...SECURITY_HEADERS,
+      Location: '/apex/',
+      'Cache-Control': 'no-store',
+    });
+    res.end();
+    return;
+  }
+
   // 静态白名单资源
   if (method === 'GET' || isHead) {
     const asset = STATIC_ROUTES.get(pathname);
@@ -1112,6 +1143,14 @@ async function handleRequest(req, res) {
 
   if (method === 'OPTIONS') {
     sendJson(res, 405, { ok: false, error: 'METHOD_NOT_ALLOWED' }, { Allow: 'GET, HEAD' });
+    return;
+  }
+
+  const accept = typeof req.headers['accept'] === 'string' ? req.headers['accept'] : '';
+  if ((method === 'GET' || isHead) && accept.includes('text/html')) {
+    sendBytes(res, 404, NOT_FOUND_PAGE.buf, NOT_FOUND_PAGE.contentType, {
+      'Cache-Control': NOT_FOUND_PAGE.cacheControl,
+    }, isHead);
     return;
   }
 

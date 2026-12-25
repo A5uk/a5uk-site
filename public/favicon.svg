@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
   <rect width="32" height="32" rx="6" fill="#140908"/>
-  <rect x="1.5" y="1.5" width="29" height="29" rx="5" fill="none" stroke="#d69c52" stroke-opacity="0.55" stroke-width="1"/>
-  <polygon points="16,6 26,16 16,26 6,16" fill="none" stroke="#d69c52" stroke-width="1.6"/>
-  <circle cx="16" cy="16" r="3" fill="#c2422d"/>
+  <rect x="1.5" y="1.5" width="29" height="29" rx="5" fill="none" stroke="#d69c52" stroke-opacity="0.62" stroke-width="1"/>
+  <polygon points="16,6 26,16 16,26 6,16" fill="none" stroke="#d69c52" stroke-width="2" stroke-linejoin="miter"/>
+  <circle cx="16" cy="16" r="3.2" fill="#c2422d"/>
 </svg>

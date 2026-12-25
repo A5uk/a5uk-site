@@ -3,6 +3,8 @@
 (() => {
   const POLL_MS = 5000;
   const FETCH_TIMEOUT_MS = 8000;
+  const CONFIRM_HOLD_MS = 1100;
+  const COLLAPSE_MS = 620;
 
   const ACTION_LABELS = {
     start: '开始运行',
@@ -18,11 +20,17 @@
     rescue_all: '确认执行「重救」？将强杀游戏与 AALC 并重新启动。',
   };
 
+  const LOG_TS_RE = /^(\[\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?\]|\[\d{2}:\d{2}:\d{2}(?:\.\d+)?\]|\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?|\d{2}:\d{2}:\d{2}(?:\.\d+)?)\s*(?:[|\-–—]\s*)?/;
+  const LOG_LVL_RE = /^(\[(?:ERROR|ERR|FATAL|CRIT|CRITICAL|FAIL|FAILED|WARN|WARNING|INFO|DEBUG|TRACE|OK|PASS|DONE|SUCCESS|错误|异常|失败|警告|超时|完成|成功)\]|(?:ERROR|ERR|FATAL|CRIT|CRITICAL|FAIL|FAILED|WARN|WARNING|INFO|DEBUG|TRACE|OK|PASS|DONE|SUCCESS)(?=$|[\s:：\-|\]）)]))(.*)$/i;
+
   const el = (id) => document.getElementById(id);
+  const reducedMotion = () =>
+    Boolean(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
 
   const ui = {
     onlineBadge: el('onlineBadge'),
     onlineBadgeText: el('onlineBadgeText'),
+    bootPanel: el('bootPanel'),
     unconfiguredPanel: el('unconfiguredPanel'),
     retrySessionBtn: el('retrySessionBtn'),
     authPanel: el('authPanel'),
@@ -32,9 +40,24 @@
     authMsg: el('authMsg'),
     mainApp: el('mainApp'),
     lastSeen: el('lastSeen'),
+    statAalc: el('statAalc'),
+    statGame: el('statGame'),
+    statLogAge: el('statLogAge'),
+    routeNodeAgent: el('routeNodeAgent'),
+    routeNodeGame: el('routeNodeGame'),
+    routeNodeAalc: el('routeNodeAalc'),
+    routeNodeMirror: el('routeNodeMirror'),
+    routeSubAgent: el('routeSubAgent'),
+    routeSubGame: el('routeSubGame'),
+    routeSubAalc: el('routeSubAalc'),
+    routeSubMirror: el('routeSubMirror'),
+    routeLink1: el('routeLink1'),
+    routeLink2: el('routeLink2'),
+    routeLink3: el('routeLink3'),
     vAalc: el('vAalc'),
     vGame: el('vGame'),
     vCount: el('vCount'),
+    vProgress: el('vProgress'),
     vAvg: el('vAvg'),
     vLogAge: el('vLogAge'),
     vLogTime: el('vLogTime'),
@@ -59,6 +82,7 @@
     shotWrap: el('shotWrap'),
     shotEmpty: el('shotEmpty'),
     shotMsg: el('shotMsg'),
+    logCount: el('logCount'),
     logPre: el('logPre'),
     refreshBtn: el('refreshBtn'),
     footerHint: el('footerHint'),
@@ -66,13 +90,22 @@
   };
 
   const cmdButtons = Array.from(document.querySelectorAll('[data-action]'));
+  const cmdButtonByAction = new Map(
+    cmdButtons.map((btn) => [btn.getAttribute('data-action'), btn])
+  );
+
+  const collapseTimers = new WeakMap();
+  const btnConfirmTimers = new WeakMap();
+  const btnOriginalLabels = new WeakMap();
 
   let pollTimer = null;
+  let shotCollapseTimer = null;
   let statusInFlight = false;
   let commandInFlight = false;
   let configInFlight = false;
   let shotInFlight = false;
   let pendingConfirmAction = null;
+  let pendingConfirmTrigger = null;
   let currentAutoRescue = false;
   let prevBlobUrl = null;
   let latestShotAt = 0;
@@ -80,14 +113,127 @@
   let awaitingShotBaseline = null;
   let activeView = 'boot';
 
-  function setBadge(text, level) {
+  function setBadge(text, level, loading = false) {
     ui.onlineBadgeText.textContent = text;
-    ui.onlineBadge.className = level ? `badge ${level}` : 'badge';
+    const classes = ['badge'];
+    if (level) classes.push(level);
+    if (loading) classes.push('is-loading');
+    ui.onlineBadge.className = classes.join(' ');
   }
 
   function setMsg(node, text, level = '') {
     node.textContent = text || '';
     node.className = level ? `msg ${level}` : 'msg';
+  }
+
+  function setStatState(node, state) {
+    if (!node) return;
+    if (state) node.dataset.state = state;
+    else delete node.dataset.state;
+  }
+
+  function setRouteNode(node, subNode, state, text) {
+    if (node) node.dataset.state = state || 'idle';
+    if (subNode) subNode.textContent = text;
+  }
+
+  function setRouteLink(node, state) {
+    if (node) node.dataset.state = state || 'idle';
+  }
+
+  function resetRouteStrip() {
+    setRouteNode(ui.routeNodeAgent, ui.routeSubAgent, 'idle', '待报');
+    setRouteNode(ui.routeNodeGame, ui.routeSubGame, 'idle', '--');
+    setRouteNode(ui.routeNodeAalc, ui.routeSubAalc, 'idle', '--');
+    setRouteNode(ui.routeNodeMirror, ui.routeSubMirror, 'idle', '--');
+    setRouteLink(ui.routeLink1, 'idle');
+    setRouteLink(ui.routeLink2, 'idle');
+    setRouteLink(ui.routeLink3, 'idle');
+  }
+
+  function setBtnBusy(btn, busy) {
+    if (!btn) return;
+    btn.classList.toggle('is-busy', busy);
+    if (busy) btn.setAttribute('aria-busy', 'true');
+    else btn.removeAttribute('aria-busy');
+  }
+
+  function clearBtnConfirm(btn) {
+    if (!btn) return;
+    const timer = btnConfirmTimers.get(btn);
+    if (timer) {
+      clearTimeout(timer);
+      btnConfirmTimers.delete(btn);
+    }
+    btn.classList.remove('is-confirmed');
+    const labelNode = btn.querySelector('.btn-label');
+    if (labelNode && btnOriginalLabels.has(btn)) {
+      labelNode.textContent = btnOriginalLabels.get(btn);
+    }
+  }
+
+  function flashBtnConfirm(btn, tempLabel, holdMs = CONFIRM_HOLD_MS) {
+    if (!btn) return;
+    const labelNode = btn.querySelector('.btn-label');
+    if (labelNode && !btnOriginalLabels.has(btn)) {
+      btnOriginalLabels.set(btn, labelNode.textContent);
+    }
+    const prevTimer = btnConfirmTimers.get(btn);
+    if (prevTimer) clearTimeout(prevTimer);
+
+    btn.classList.add('is-confirmed');
+    if (labelNode && typeof tempLabel === 'string') {
+      labelNode.textContent = tempLabel;
+    }
+    const timer = setTimeout(() => {
+      clearBtnConfirm(btn);
+    }, holdMs);
+    btnConfirmTimers.set(btn, timer);
+  }
+
+  function cancelCollapse(node) {
+    const prev = collapseTimers.get(node);
+    if (prev) {
+      clearTimeout(prev);
+      collapseTimers.delete(node);
+    }
+  }
+
+  function openCollapsible(node, focusTarget = null) {
+    if (!node) return;
+    cancelCollapse(node);
+    node.classList.remove('is-closing', 'hidden');
+    node.classList.remove('is-entering');
+    void node.offsetWidth;
+    node.classList.add('is-entering');
+    if (focusTarget && typeof focusTarget.focus === 'function') {
+      focusTarget.focus({ preventScroll: true });
+    }
+  }
+
+  function closeCollapsible(node, { immediate = false, restoreFocus = null, onDone = null } = {}) {
+    if (!node) return;
+    cancelCollapse(node);
+    node.classList.remove('is-entering');
+    if (node.classList.contains('hidden')) {
+      if (onDone) onDone();
+      return;
+    }
+    const finish = () => {
+      collapseTimers.delete(node);
+      node.classList.add('hidden');
+      node.classList.remove('is-closing');
+      if (onDone) onDone();
+    };
+    if (restoreFocus && typeof restoreFocus.focus === 'function') {
+      restoreFocus.focus({ preventScroll: true });
+    }
+    if (immediate || reducedMotion()) {
+      finish();
+      return;
+    }
+    node.classList.add('is-closing');
+    collapseTimers.set(node, setTimeout(finish, COLLAPSE_MS));
   }
 
   function fmtDur(sec) {
@@ -113,6 +259,74 @@
     return `${(bytes / 1024).toFixed(1)} KB`;
   }
 
+  function classifyLogLevel(token) {
+    const t = token.replace(/^\[|\]$/g, '').toUpperCase();
+    if (/^(ERROR|ERR|FATAL|CRIT|CRITICAL|FAIL|FAILED|错误|异常|失败)$/.test(t)) {
+      return { cls: 'is-bad', lineCls: 'is-err' };
+    }
+    if (/^(WARN|WARNING|警告|超时)$/.test(t)) {
+      return { cls: 'is-warn', lineCls: 'is-warn' };
+    }
+    if (/^(OK|PASS|DONE|SUCCESS|完成|成功)$/.test(t)) {
+      return { cls: 'is-ok', lineCls: '' };
+    }
+    return { cls: 'is-info', lineCls: '' };
+  }
+
+  // 严格使用 createElement + textContent 渲染日志尾行，杜绝 XSS
+  function renderLogEmpty(text) {
+    const empty = document.createElement('div');
+    empty.className = 'log-empty';
+    empty.textContent = text;
+    ui.logPre.replaceChildren(empty);
+    ui.logCount.textContent = '0 行';
+  }
+
+  function renderLogLines(lines) {
+    if (!Array.isArray(lines) || lines.length === 0) {
+      renderLogEmpty('暂无日志');
+      return;
+    }
+    const frag = document.createDocumentFragment();
+    for (const raw of lines) {
+      const text = typeof raw === 'string' ? raw : '';
+      const row = document.createElement('div');
+      row.className = 'log-line';
+
+      let rest = text;
+      const tsMatch = LOG_TS_RE.exec(rest);
+      if (tsMatch) {
+        const tsSpan = document.createElement('span');
+        tsSpan.className = 'log-ts';
+        tsSpan.textContent = tsMatch[1];
+        row.appendChild(tsSpan);
+        rest = rest.slice(tsMatch[0].length);
+      }
+
+      const lvlMatch = LOG_LVL_RE.exec(rest);
+      if (lvlMatch) {
+        const info = classifyLogLevel(lvlMatch[1]);
+        if (info.lineCls) row.classList.add(info.lineCls);
+        const lvlSpan = document.createElement('span');
+        lvlSpan.className = `log-lvl ${info.cls}`;
+        lvlSpan.textContent = lvlMatch[1];
+        row.appendChild(lvlSpan);
+        rest = lvlMatch[2];
+      }
+
+      if (rest.length > 0 || row.childNodes.length === 0) {
+        const bodySpan = document.createElement('span');
+        bodySpan.className = 'log-body';
+        bodySpan.textContent = rest;
+        row.appendChild(bodySpan);
+      }
+
+      frag.appendChild(row);
+    }
+    ui.logPre.replaceChildren(frag);
+    ui.logCount.textContent = `${lines.length} 行`;
+  }
+
   function revokeBlobUrl() {
     if (prevBlobUrl) {
       URL.revokeObjectURL(prevBlobUrl);
@@ -120,13 +334,34 @@
     }
   }
 
-  function clearShotView(emptyText) {
-    revokeBlobUrl();
-    const empty = document.createElement('div');
-    empty.className = 'shot-empty';
-    empty.textContent = emptyText;
-    ui.shotWrap.replaceChildren(empty);
-    ui.clearShotBtn.classList.add('hidden');
+  function cancelShotCollapse() {
+    if (shotCollapseTimer !== null) {
+      clearTimeout(shotCollapseTimer);
+      shotCollapseTimer = null;
+    }
+    ui.shotWrap.classList.remove('is-closing');
+  }
+
+  function clearShotView(emptyText, animate = false) {
+    cancelShotCollapse();
+    const commit = () => {
+      revokeBlobUrl();
+      const empty = document.createElement('div');
+      empty.className = 'shot-empty';
+      empty.textContent = emptyText;
+      ui.shotWrap.replaceChildren(empty);
+      ui.shotWrap.classList.remove('is-closing', 'is-loading');
+      ui.clearShotBtn.classList.add('hidden');
+    };
+    if (!animate || reducedMotion() || !ui.shotWrap.querySelector('img')) {
+      commit();
+      return;
+    }
+    ui.shotWrap.classList.add('is-closing');
+    shotCollapseTimer = setTimeout(() => {
+      shotCollapseTimer = null;
+      commit();
+    }, COLLAPSE_MS);
   }
 
   function resetDashboardData() {
@@ -135,27 +370,43 @@
     awaitingShotBaseline = null;
     currentAutoRescue = false;
     pendingConfirmAction = null;
-    ui.confirmBar.classList.add('hidden');
-    ui.autoRescueConfirm.classList.add('hidden');
+    pendingConfirmTrigger = null;
+    closeCollapsible(ui.confirmBar, { immediate: true });
+    closeCollapsible(ui.autoRescueConfirm, { immediate: true });
+    for (const btn of cmdButtons) {
+      clearBtnConfirm(btn);
+      setBtnBusy(btn, false);
+    }
+    clearBtnConfirm(ui.loadShotBtn);
+    clearBtnConfirm(ui.refreshBtn);
+    clearBtnConfirm(ui.autoRescueSwitch);
     ui.autoRescueSwitch.setAttribute('aria-checked', 'false');
     ui.lastSeen.textContent = '尚未上报';
+    resetRouteStrip();
     ui.vAalc.textContent = '--';
     ui.vAalc.className = 'stat-v';
+    setStatState(ui.statAalc, '');
     ui.vGame.textContent = '--';
     ui.vGame.className = 'stat-v';
+    setStatState(ui.statGame, '');
     ui.vCount.textContent = '--';
+    ui.vProgress.classList.add('hidden');
+    ui.vProgress.value = 0;
     ui.vAvg.textContent = '--';
     ui.vLogAge.textContent = '--';
     ui.vLogAge.className = 'stat-v';
+    setStatState(ui.statLogAge, '');
     ui.vLogTime.textContent = '--';
     ui.vMem.textContent = '--';
     ui.vMode.textContent = '模式：--';
     ui.vPending.textContent = '待执行：无';
+    ui.vPending.className = 'meta-item';
     ui.vCmdResult.textContent = '最近回执：--';
-    ui.logPre.textContent = '暂无数据';
+    ui.vCmdResult.className = 'meta-item meta-result';
+    renderLogEmpty('暂无数据');
     ui.shotMeta.textContent = '暂无截图';
     ui.loadShotBtn.disabled = true;
-    clearShotView('打开页面不会自动下载图片，点击上方按钮按需加载。');
+    clearShotView('打开页面不会自动下载图片，点击上方按钮按需加载。', false);
     setMsg(ui.cmdMsg, '');
     setMsg(ui.autoRescueMsg, '');
     setMsg(ui.shotMsg, '');
@@ -172,19 +423,32 @@
     stopPolling();
     if (activeView !== 'app' || document.hidden) return;
     pollTimer = setTimeout(() => {
-      refreshStatus();
+      refreshStatus(false);
     }, delay);
   }
 
   function showView(view) {
+    const prevView = activeView;
     activeView = view;
-    ui.unconfiguredPanel.classList.toggle('hidden', view !== 'unconfigured');
-    ui.authPanel.classList.toggle('hidden', view !== 'auth');
-    ui.mainApp.classList.toggle('hidden', view !== 'app');
+    const mapping = [
+      [ui.bootPanel, view === 'boot'],
+      [ui.unconfiguredPanel, view === 'unconfigured'],
+      [ui.authPanel, view === 'auth'],
+      [ui.mainApp, view === 'app'],
+    ];
+    for (const [panel, visible] of mapping) {
+      if (!panel) continue;
+      panel.classList.toggle('hidden', !visible);
+      if (visible && view !== prevView && view !== 'boot') {
+        panel.classList.remove('view-enter');
+        void panel.offsetWidth;
+        panel.classList.add('view-enter');
+      }
+    }
     ui.logoutBtn.classList.toggle('hidden', view !== 'app');
     if (view === 'app') {
       ui.footerHint.textContent = '每 5s 刷新（后台暂停） · 容器重启后清空';
-      refreshStatus();
+      refreshStatus(false);
     } else {
       stopPolling();
       ui.footerHint.textContent = '纯内存态 · 容器重启后自动清零';
@@ -208,8 +472,14 @@
     }
   }
 
+  function isTimeoutError(err) {
+    return Boolean(err && err.name === 'AbortError');
+  }
+
   async function checkSession() {
-    setBadge('检测中', '');
+    setBadge('检测中', '', true);
+    setBtnBusy(ui.retrySessionBtn, true);
+    ui.retrySessionBtn.disabled = true;
     try {
       const res = await apiFetch('./api/session', { method: 'GET' });
       if (!res.ok) {
@@ -234,10 +504,17 @@
         showView('auth');
         setMsg(ui.authMsg, '');
       }
-    } catch {
+    } catch (err) {
       setBadge('网络错误', 'bad');
       showView('auth');
-      setMsg(ui.authMsg, '无法连接服务端，请稍后重试。', 'bad');
+      setMsg(
+        ui.authMsg,
+        isTimeoutError(err) ? '连接超时，请检查网络或稍后重试。' : '无法连接服务端，请稍后重试。',
+        'bad'
+      );
+    } finally {
+      setBtnBusy(ui.retrySessionBtn, false);
+      ui.retrySessionBtn.disabled = false;
     }
   }
 
@@ -273,26 +550,38 @@
       const a = ACTION_LABELS[data.pending_command.action] || data.pending_command.action;
       const seq = Number.isInteger(data.pending_command.seq) ? ` #${data.pending_command.seq}` : '';
       ui.vPending.textContent = `待执行：${a}${seq}`;
+      ui.vPending.className = 'meta-item is-pending';
     } else {
       ui.vPending.textContent = '待执行：无';
+      ui.vPending.className = 'meta-item';
     }
 
     // 最近执行回执
     const cr = data.last_command_result;
     if (cr && typeof cr === 'object' && typeof cr.action === 'string') {
       const label = ACTION_LABELS[cr.action] || cr.action;
-      const flag = cr.ok === false ? '失败' : '完成';
+      const failed = cr.ok === false;
+      const flag = failed ? '失败' : '完成';
       const atStr = cr.at ? `[${cr.at}] ` : '';
       const msgStr = cr.message ? ` — ${cr.message}` : '';
       ui.vCmdResult.textContent = `最近回执：${atStr}${label}（${flag}）${msgStr}`;
+      ui.vCmdResult.className = `meta-item meta-result ${failed ? 'is-bad' : 'is-ok'}`;
     } else {
       ui.vCmdResult.textContent = '最近回执：--';
+      ui.vCmdResult.className = 'meta-item meta-result';
     }
 
     const st = data.status;
     if (!st || !data.last_report_at) {
       setBadge('等待上报', 'warn');
       ui.lastSeen.textContent = '尚未收到上报';
+      setRouteNode(ui.routeNodeAgent, ui.routeSubAgent, 'warn', '待报');
+      setRouteNode(ui.routeNodeGame, ui.routeSubGame, 'idle', '--');
+      setRouteNode(ui.routeNodeAalc, ui.routeSubAalc, 'idle', '--');
+      setRouteNode(ui.routeNodeMirror, ui.routeSubMirror, 'idle', '--');
+      setRouteLink(ui.routeLink1, 'idle');
+      setRouteLink(ui.routeLink2, 'idle');
+      setRouteLink(ui.routeLink3, 'idle');
       ui.autoRescueDesc.textContent = currentAutoRescue
         ? '已设开启，等待电脑端代理下一次上报时同步。'
         : '关闭中。仅当日志长时间无更新且 AALC 存活时由电脑端执行重救，带冷却时间与连续次数熔断；容器重启后自动重置为关。';
@@ -300,9 +589,10 @@
     }
 
     const reportAge = Math.max(0, now - data.last_report_at);
+    const agentOffline = reportAge > 45;
     ui.lastSeen.textContent = `${Math.round(reportAge)}s 前上报`;
 
-    if (reportAge > 45) {
+    if (agentOffline) {
       setBadge('电脑离线', 'bad');
     } else if (st.stalled) {
       setBadge('疑似卡死', 'bad');
@@ -312,19 +602,62 @@
       setBadge('待机中', 'warn');
     }
 
-    ui.vAalc.textContent = st.aalc_running ? '运行中' : '未运行';
-    ui.vAalc.className = `stat-v ${st.aalc_running ? 'ok' : 'warn'}`;
+    const modeShort = st.hard_mirror ? '困难' : '普通';
+    setRouteNode(ui.routeNodeAgent, ui.routeSubAgent, agentOffline ? 'bad' : 'ok', agentOffline ? '离线' : '在线');
+    setRouteNode(
+      ui.routeNodeGame,
+      ui.routeSubGame,
+      agentOffline ? 'idle' : (st.game_running ? 'ok' : 'warn'),
+      agentOffline ? '--' : (st.game_running ? '在线' : '未开')
+    );
+    setRouteNode(
+      ui.routeNodeAalc,
+      ui.routeSubAalc,
+      agentOffline ? 'idle' : (st.stalled ? 'bad' : (st.aalc_running ? 'ok' : 'warn')),
+      agentOffline ? '--' : (st.stalled ? '卡死' : (st.aalc_running ? '运行' : '待机'))
+    );
+    setRouteNode(
+      ui.routeNodeMirror,
+      ui.routeSubMirror,
+      agentOffline ? 'idle' : (st.stalled ? 'bad' : (st.aalc_running && st.game_running ? 'ok' : 'warn')),
+      agentOffline ? modeShort : (st.stalled ? `${modeShort}·卡` : modeShort)
+    );
+    setRouteLink(ui.routeLink1, agentOffline ? 'bad' : (st.game_running ? 'ok' : 'warn'));
+    setRouteLink(
+      ui.routeLink2,
+      agentOffline ? 'idle' : (st.stalled ? 'bad' : (st.game_running && st.aalc_running ? 'ok' : 'idle'))
+    );
+    setRouteLink(
+      ui.routeLink3,
+      agentOffline ? 'idle' : (st.stalled ? 'bad' : (st.game_running && st.aalc_running ? 'ok' : 'idle'))
+    );
 
+    const aalcState = st.aalc_running ? 'ok' : 'warn';
+    ui.vAalc.textContent = st.aalc_running ? '运行中' : '未运行';
+    ui.vAalc.className = `stat-v ${aalcState}`;
+    setStatState(ui.statAalc, aalcState);
+
+    const gameState = st.game_running ? 'ok' : 'warn';
     ui.vGame.textContent = st.game_running ? '运行中' : '未运行';
-    ui.vGame.className = `stat-v ${st.game_running ? 'ok' : 'warn'}`;
+    ui.vGame.className = `stat-v ${gameState}`;
+    setStatState(ui.statGame, gameState);
 
     const done = st.hard_mirror ? st.hard_count : st.normal_count;
-    ui.vCount.textContent = `${typeof done === 'number' ? done : '--'} / ${typeof st.target_count === 'number' ? st.target_count : '--'}`;
+    const target = st.target_count;
+    ui.vCount.textContent = `${typeof done === 'number' ? done : '--'} / ${typeof target === 'number' ? target : '--'}`;
+    if (typeof done === 'number' && typeof target === 'number' && target > 0) {
+      ui.vProgress.max = target;
+      ui.vProgress.value = Math.min(target, Math.max(0, done));
+      ui.vProgress.classList.remove('hidden');
+    } else {
+      ui.vProgress.classList.add('hidden');
+    }
 
     ui.vAvg.textContent = typeof st.avg_sec === 'number' && st.avg_sec > 0 ? fmtDur(st.avg_sec) : '--';
 
     ui.vLogAge.textContent = typeof st.log_age_sec === 'number' && st.log_age_sec >= 0 ? fmtDur(st.log_age_sec) : '--';
     ui.vLogAge.className = `stat-v ${st.stalled ? 'bad' : ''}`;
+    setStatState(ui.statLogAge, st.stalled ? 'bad' : '');
     ui.vLogTime.textContent = st.log_updated_at ? `更新于 ${st.log_updated_at}` : '无时间戳';
 
     const aalcMb = typeof st.aalc_mem_mb === 'number' ? st.aalc_mem_mb : 0;
@@ -348,17 +681,16 @@
       ui.autoRescueDesc.textContent = '关闭中（已与电脑端同步）。容器重启后默认重置为关闭。';
     }
 
-    // 严格使用 textContent 渲染日志尾行，杜绝 XSS
-    if (Array.isArray(st.log_tail) && st.log_tail.length > 0) {
-      ui.logPre.textContent = st.log_tail.join('\n');
-    } else {
-      ui.logPre.textContent = '暂无日志';
-    }
+    renderLogLines(st.log_tail);
   }
 
-  async function refreshStatus() {
+  async function refreshStatus(manual = false) {
     if (statusInFlight || activeView !== 'app') return;
     statusInFlight = true;
+    if (manual) {
+      setBtnBusy(ui.refreshBtn, true);
+      ui.refreshBtn.disabled = true;
+    }
     try {
       const res = await apiFetch('./api/status', { method: 'GET' });
       if (res.status === 503) {
@@ -385,11 +717,18 @@
       const data = await res.json();
       if (data && data.ok) {
         renderStatus(data);
+        if (manual) {
+          flashBtnConfirm(ui.refreshBtn, '已刷新');
+        }
       }
     } catch {
       setBadge('网络错误', 'bad');
     } finally {
       statusInFlight = false;
+      if (manual) {
+        setBtnBusy(ui.refreshBtn, false);
+        ui.refreshBtn.disabled = false;
+      }
       schedulePoll(POLL_MS);
     }
   }
@@ -403,9 +742,12 @@
   async function executeCommand(action) {
     if (commandInFlight) return;
     commandInFlight = true;
+    const triggerBtn = cmdButtonByAction.get(action) || null;
     setCmdButtonsDisabled(true);
-    ui.confirmBar.classList.add('hidden');
+    setBtnBusy(triggerBtn, true);
+    closeCollapsible(ui.confirmBar);
     pendingConfirmAction = null;
+    pendingConfirmTrigger = null;
     const label = ACTION_LABELS[action] || action;
     setMsg(ui.cmdMsg, `正在下发「${label}」…`);
 
@@ -434,20 +776,27 @@
         setMsg(ui.cmdMsg, `下发失败：${data.error || '未知错误'}`, 'bad');
         return;
       }
-      const seq = data.command && Number.isInteger(data.command.seq) ? ` #${data.command.seq}` : '';
+      const seqNum = data.command && Number.isInteger(data.command.seq) ? data.command.seq : null;
+      const seq = seqNum !== null ? ` #${seqNum}` : '';
       const replaced = data.replaced_action
         ? `（已覆盖上一条待执行：${ACTION_LABELS[data.replaced_action] || data.replaced_action}）`
         : '';
       setMsg(ui.cmdMsg, `已排队「${label}」${seq}${replaced}，等待电脑代理下轮拉取。`, 'ok');
+      flashBtnConfirm(triggerBtn, seqNum !== null ? `已排队 #${seqNum}` : '已排队');
       if (action === 'screenshot') {
         awaitingShotBaseline = latestShotAt;
         setMsg(ui.shotMsg, '已请求新截图，电脑上传完成后将自动显示。', '');
       }
       schedulePoll(1200);
-    } catch {
-      setMsg(ui.cmdMsg, '请求失败，请检查网络连接。', 'bad');
+    } catch (err) {
+      setMsg(
+        ui.cmdMsg,
+        isTimeoutError(err) ? '请求超时，请检查网络或服务状态。' : '请求失败，请检查网络连接。',
+        'bad'
+      );
     } finally {
       commandInFlight = false;
+      setBtnBusy(triggerBtn, false);
       setCmdButtonsDisabled(false);
     }
   }
@@ -456,7 +805,7 @@
     if (configInFlight) return;
     configInFlight = true;
     ui.autoRescueSwitch.disabled = true;
-    ui.autoRescueConfirm.classList.add('hidden');
+    closeCollapsible(ui.autoRescueConfirm);
     setMsg(ui.autoRescueMsg, enabled ? '正在开启自动重救…' : '正在关闭自动重救…');
 
     try {
@@ -481,10 +830,15 @@
       }
       currentAutoRescue = Boolean(data.auto_rescue_enabled);
       ui.autoRescueSwitch.setAttribute('aria-checked', currentAutoRescue ? 'true' : 'false');
+      flashBtnConfirm(ui.autoRescueSwitch);
       setMsg(ui.autoRescueMsg, `已设为${currentAutoRescue ? '开启' : '关闭'}，等待电脑代理同步。`, 'ok');
       schedulePoll(1200);
-    } catch {
-      setMsg(ui.autoRescueMsg, '请求失败，请检查网络。', 'bad');
+    } catch (err) {
+      setMsg(
+        ui.autoRescueMsg,
+        isTimeoutError(err) ? '请求超时，请检查网络。' : '请求失败，请检查网络。',
+        'bad'
+      );
     } finally {
       configInFlight = false;
       ui.autoRescueSwitch.disabled = false;
@@ -494,7 +848,10 @@
   async function loadScreenshot() {
     if (shotInFlight) return;
     shotInFlight = true;
+    cancelShotCollapse();
     ui.loadShotBtn.disabled = true;
+    setBtnBusy(ui.loadShotBtn, true);
+    ui.shotWrap.classList.add('is-loading');
     setMsg(ui.shotMsg, '正在下载截图…');
     try {
       const ts = latestShotAt || Math.floor(Date.now() / 1000);
@@ -525,14 +882,24 @@
       prevBlobUrl = url;
       const img = document.createElement('img');
       img.alt = '远程桌面最新截图';
+      img.addEventListener('load', () => {
+        img.classList.add('is-loaded');
+      }, { once: true });
       img.src = url;
       ui.shotWrap.replaceChildren(img);
       ui.clearShotBtn.classList.remove('hidden');
+      flashBtnConfirm(ui.loadShotBtn, '已加载');
       setMsg(ui.shotMsg, `已加载（${fmtClock(latestShotAt)} · ${fmtKB(blob.size)}）`, 'ok');
-    } catch {
-      setMsg(ui.shotMsg, '截图加载失败，请重试。', 'bad');
+    } catch (err) {
+      setMsg(
+        ui.shotMsg,
+        isTimeoutError(err) ? '截图下载超时，请重试。' : '截图加载失败，请重试。',
+        'bad'
+      );
     } finally {
       shotInFlight = false;
+      setBtnBusy(ui.loadShotBtn, false);
+      ui.shotWrap.classList.remove('is-loading');
       ui.loadShotBtn.disabled = latestShotAt <= 0;
     }
   }
@@ -545,6 +912,7 @@
       return;
     }
     ui.loginBtn.disabled = true;
+    setBtnBusy(ui.loginBtn, true);
     setMsg(ui.authMsg, '正在验证…');
     try {
       const res = await apiFetch('./api/login', {
@@ -573,9 +941,14 @@
       setMsg(ui.authMsg, '');
       setBadge('已连接', 'ok');
       showView('app');
-    } catch {
-      setMsg(ui.authMsg, '无法连接服务端，请检查网络。', 'bad');
+    } catch (err) {
+      setMsg(
+        ui.authMsg,
+        isTimeoutError(err) ? '验证请求超时，请检查网络。' : '无法连接服务端，请检查网络。',
+        'bad'
+      );
     } finally {
+      setBtnBusy(ui.loginBtn, false);
       ui.loginBtn.disabled = false;
     }
   }
@@ -598,7 +971,7 @@
   ui.logoutBtn.addEventListener('click', handleLogout);
   ui.refreshBtn.addEventListener('click', () => {
     stopPolling();
-    refreshStatus();
+    refreshStatus(true);
   });
 
   for (const btn of cmdButtons) {
@@ -607,8 +980,9 @@
       if (!action) return;
       if (HIGH_RISK_ACTIONS[action]) {
         pendingConfirmAction = action;
+        pendingConfirmTrigger = btn;
         ui.confirmText.textContent = HIGH_RISK_ACTIONS[action];
-        ui.confirmBar.classList.remove('hidden');
+        openCollapsible(ui.confirmBar, ui.confirmCancelBtn);
         return;
       }
       executeCommand(action);
@@ -616,8 +990,10 @@
   }
 
   ui.confirmCancelBtn.addEventListener('click', () => {
+    const focusBack = pendingConfirmTrigger;
     pendingConfirmAction = null;
-    ui.confirmBar.classList.add('hidden');
+    pendingConfirmTrigger = null;
+    closeCollapsible(ui.confirmBar, { restoreFocus: focusBack });
   });
 
   ui.confirmOkBtn.addEventListener('click', () => {
@@ -630,21 +1006,35 @@
     if (currentAutoRescue) {
       setAutoRescue(false);
     } else {
-      ui.autoRescueConfirm.classList.remove('hidden');
+      openCollapsible(ui.autoRescueConfirm, ui.arCancelBtn);
     }
   });
 
   ui.arCancelBtn.addEventListener('click', () => {
-    ui.autoRescueConfirm.classList.add('hidden');
+    closeCollapsible(ui.autoRescueConfirm, { restoreFocus: ui.autoRescueSwitch });
   });
 
   ui.arConfirmBtn.addEventListener('click', () => {
     setAutoRescue(true);
   });
 
+
+  // Escape 取消二次确认条并还原焦点（键盘可达性）
+  document.addEventListener('keydown', (ev) => {
+    if (ev.key !== 'Escape') return;
+    if (!ui.confirmBar.classList.contains('hidden')) {
+      const focusBack = pendingConfirmTrigger;
+      pendingConfirmAction = null;
+      pendingConfirmTrigger = null;
+      closeCollapsible(ui.confirmBar, { restoreFocus: focusBack });
+    } else if (!ui.autoRescueConfirm.classList.contains('hidden')) {
+      closeCollapsible(ui.autoRescueConfirm, { restoreFocus: ui.autoRescueSwitch });
+    }
+  });
+
   ui.loadShotBtn.addEventListener('click', loadScreenshot);
   ui.clearShotBtn.addEventListener('click', () => {
-    clearShotView('画面已收起。点击「加载最新截图」可随时重新获取。');
+    clearShotView('画面已收起。点击「加载最新截图」可随时重新获取。', true);
     setMsg(ui.shotMsg, '');
   });
 
@@ -652,11 +1042,14 @@
     if (document.hidden) {
       stopPolling();
     } else if (activeView === 'app') {
-      refreshStatus();
+      refreshStatus(false);
     }
   });
 
-  window.addEventListener('beforeunload', revokeBlobUrl);
+  window.addEventListener('beforeunload', () => {
+    cancelShotCollapse();
+    revokeBlobUrl();
+  });
 
   checkSession();
 })();
