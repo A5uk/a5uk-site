@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="color-scheme" content="dark" />
+  <title>AALC 控制台 — A5uk</title>
+  <link rel="icon" type="image/svg+xml" href="../favicon.svg" />
+  <link rel="stylesheet" href="../styles.css" />
+</head>
+<body>
+  <div class="shell shell-narrow">
+    <header class="site-header">
+      <div class="header-left">
+        <a class="back-link" href="../" aria-label="返回首页">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="15 18 9 12 15 6" />
+          </svg>
+          <span>首页</span>
+        </a>
+        <h1 class="console-title">AALC 控制台</h1>
+      </div>
+      <span id="onlineBadge" class="badge">
+        <span class="badge-dot" aria-hidden="true"></span>
+        <span id="onlineBadgeText">检测中</span>
+      </span>
+    </header>
+
+    <main class="console-main">
+      <!-- 未配置环境变量提示 -->
+      <section id="unconfiguredPanel" class="panel hidden" aria-live="polite">
+        <div class="notice bad">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
+            <line x1="12" y1="9" x2="12" y2="13" />
+            <line x1="12" y1="17" x2="12.01" y2="17" />
+          </svg>
+          <div>
+            <strong>控制台接口已拒绝服务（HTTP 503）</strong><br />
+            服务端尚未正确配置环境变量 <code>AALC_REMOTE_TOKEN</code>（需长度 ≥ 16 位且不为占位符）。请在托管平台配置后重启服务，本页面不会默认放行。
+          </div>
+        </div>
+        <div class="mt-12">
+          <button id="retrySessionBtn" type="button" class="btn btn-sm">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="23 4 23 10 17 10" />
+              <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
+            </svg>
+            <span>重新检查配置</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- 登录鉴权面板 -->
+      <section id="authPanel" class="panel auth-panel hidden" aria-label="口令验证">
+        <div class="panel-head">
+          <span class="panel-title">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="11" width="18" height="11" rx="2" />
+              <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+            </svg>
+            <span>访问验证</span>
+          </span>
+          <span class="panel-meta">TOKEN AUTH</span>
+        </div>
+        <p class="auth-desc">
+          输入与服务端环境变量 <code>AALC_REMOTE_TOKEN</code> 一致的口令。验证通过后仅签发内存态 <code>HttpOnly</code> 会话 Cookie，口令不会写入浏览器存储。
+        </p>
+        <form id="loginForm" autocomplete="off">
+          <label class="field-label" for="tokenInput">AALC_REMOTE_TOKEN</label>
+          <input id="tokenInput" class="text-input" type="password" placeholder="请输入至少 16 位访问口令" autocomplete="off" required />
+          <button id="loginBtn" type="submit" class="btn btn-primary w-full">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4" />
+              <polyline points="10 17 15 12 10 7" />
+              <line x1="15" y1="12" x2="3" y2="12" />
+            </svg>
+            <span>进入控制台</span>
+          </button>
+        </form>
+        <div id="authMsg" class="msg" role="status" aria-live="polite"></div>
+      </section>
+
+      <!-- 主控制台 -->
+      <div id="mainApp" class="app-stack hidden">
+        <!-- 状态总览 -->
+        <section class="panel" aria-label="实时状态">
+          <div class="panel-head">
+            <span class="panel-title">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
+              </svg>
+              <span>实时状态</span>
+            </span>
+            <span id="lastSeen" class="panel-meta">尚未上报</span>
+          </div>
+
+          <div class="stat-grid">
+            <div class="stat">
+              <div class="stat-k">AALC 存活</div>
+              <div id="vAalc" class="stat-v">--</div>
+            </div>
+            <div class="stat">
+              <div class="stat-k">游戏进程</div>
+              <div id="vGame" class="stat-v">--</div>
+            </div>
+            <div class="stat">
+              <div class="stat-k">完成 / 目标</div>
+              <div id="vCount" class="stat-v">--</div>
+            </div>
+            <div class="stat">
+              <div class="stat-k">平均耗时（去重）</div>
+              <div id="vAvg" class="stat-v">--</div>
+            </div>
+            <div class="stat">
+              <div class="stat-k">日志距今</div>
+              <div id="vLogAge" class="stat-v">--</div>
+              <div id="vLogTime" class="stat-sub">--</div>
+            </div>
+            <div class="stat">
+              <div class="stat-k">内存 (AALC / 游戏)</div>
+              <div id="vMem" class="stat-v">--</div>
+            </div>
+          </div>
+
+          <div class="meta-row">
+            <span id="vMode">模式：--</span>
+            <span id="vPending">待执行：无</span>
+          </div>
+          <div class="meta-row" id="vCmdResultRow">
+            <span id="vCmdResult">最近回执：--</span>
+          </div>
+        </section>
+
+        <!-- 指令控制 -->
+        <section class="panel" aria-label="远程指令">
+          <div class="panel-head">
+            <span class="panel-title">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="4 17 10 11 4 5" />
+                <line x1="12" y1="19" x2="20" y2="19" />
+              </svg>
+              <span>白名单指令</span>
+            </span>
+            <span class="panel-meta">TTL 60s</span>
+          </div>
+
+          <div class="btn-grid">
+            <button type="button" class="btn btn-primary" data-action="start">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polygon points="6 4 20 12 6 20 6 4" />
+              </svg>
+              <span>开始运行</span>
+            </button>
+            <button type="button" class="btn" data-action="stop">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="6" y="6" width="12" height="12" rx="1" />
+              </svg>
+              <span>停止 AALC</span>
+            </button>
+            <button type="button" class="btn btn-warn" data-action="restart_aalc">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="23 4 23 10 17 10" />
+                <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
+              </svg>
+              <span>轻救 · 重启 AALC</span>
+            </button>
+            <button type="button" class="btn btn-danger" data-action="rescue_all">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
+                <line x1="12" y1="9" x2="12" y2="13" />
+                <line x1="12" y1="17" x2="12.01" y2="17" />
+              </svg>
+              <span>重救 · 重启游戏+AALC</span>
+            </button>
+            <button type="button" class="btn btn-full" data-action="screenshot">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
+                <circle cx="12" cy="13" r="4" />
+              </svg>
+              <span>截取当前画面（按需上传 ≤ 350KB）</span>
+            </button>
+          </div>
+
+          <div id="confirmBar" class="confirm-bar hidden" role="alertdialog" aria-labelledby="confirmText">
+            <span id="confirmText" class="confirm-text"></span>
+            <div class="confirm-actions">
+              <button id="confirmCancelBtn" type="button" class="btn btn-sm btn-ghost">取消</button>
+              <button id="confirmOkBtn" type="button" class="btn btn-sm btn-danger">确认执行</button>
+            </div>
+          </div>
+
+          <div id="cmdMsg" class="msg" role="status" aria-live="polite"></div>
+        </section>
+
+        <!-- 自动重救开关（默认关） -->
+        <section class="panel" aria-label="自动重救策略">
+          <div class="switch-row">
+            <div class="switch-info">
+              <div class="switch-label">自动重救（默认关）</div>
+              <div id="autoRescueDesc" class="switch-desc">
+                关闭中。仅当日志长时间无更新且 AALC 存活时由电脑端执行重救，带冷却时间与连续次数熔断；容器重启后自动重置为关。
+              </div>
+            </div>
+            <button
+              id="autoRescueSwitch"
+              type="button"
+              class="switch"
+              role="switch"
+              aria-checked="false"
+              aria-label="切换自动重救"
+            ></button>
+          </div>
+          <div id="autoRescueConfirm" class="confirm-bar hidden">
+            <span class="confirm-text">确认开启自动重救？代理检测到疑似卡死时将自动强杀并重启游戏与 AALC。</span>
+            <div class="confirm-actions">
+              <button id="arCancelBtn" type="button" class="btn btn-sm btn-ghost">取消</button>
+              <button id="arConfirmBtn" type="button" class="btn btn-sm btn-warn">确认开启</button>
+            </div>
+          </div>
+          <div id="autoRescueMsg" class="msg" role="status" aria-live="polite"></div>
+        </section>
+
+        <!-- 按需截图 -->
+        <section class="panel" aria-label="按需画面">
+          <div class="panel-head">
+            <span class="panel-title">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="3" y="3" width="18" height="18" rx="2" />
+                <circle cx="8.5" cy="8.5" r="1.5" />
+                <polyline points="21 15 16 10 5 21" />
+              </svg>
+              <span>画面预览（按需加载）</span>
+            </span>
+            <span id="shotMeta" class="panel-meta">暂无截图</span>
+          </div>
+          <div class="shot-actions">
+            <button id="loadShotBtn" type="button" class="btn btn-sm" disabled>
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                <polyline points="7 10 12 15 17 10" />
+                <line x1="12" y1="15" x2="12" y2="3" />
+              </svg>
+              <span>加载最新截图</span>
+            </button>
+            <button id="clearShotBtn" type="button" class="btn btn-sm btn-ghost hidden">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="18" y1="6" x2="6" y2="18" />
+                <line x1="6" y1="6" x2="18" y2="18" />
+              </svg>
+              <span>收起画面</span>
+            </button>
+          </div>
+          <div id="shotWrap" class="shot-wrap">
+            <div id="shotEmpty" class="shot-empty">打开页面不会自动下载图片，点击上方按钮按需加载。</div>
+          </div>
+          <div id="shotMsg" class="msg" role="status" aria-live="polite"></div>
+        </section>
+
+        <!-- 日志尾行 -->
+        <section class="panel" aria-label="日志尾行">
+          <div class="panel-head">
+            <span class="panel-title">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                <polyline points="14 2 14 8 20 8" />
+                <line x1="8" y1="13" x2="16" y2="13" />
+                <line x1="8" y1="17" x2="13" y2="17" />
+              </svg>
+              <span>最近日志</span>
+            </span>
+            <button id="refreshBtn" type="button" class="text-action">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="23 4 23 10 17 10" />
+                <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
+              </svg>
+              <span>立即刷新</span>
+            </button>
+          </div>
+          <pre id="logPre" class="log-pre">暂无数据</pre>
+        </section>
+      </div>
+    </main>
+
+    <footer class="site-footer">
+      <span id="footerHint">纯内存态 · 容器重启后自动清零</span>
+      <button id="logoutBtn" type="button" class="text-action hidden">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+          <polyline points="16 17 21 12 16 7" />
+          <line x1="21" y1="12" x2="9" y2="12" />
+        </svg>
+        <span>退出登录</span>
+      </button>
+    </footer>
+  </div>
+
+  <script src="./aalc.js"></script>
+</body>
+</html>

@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="color-scheme" content="dark" />
+  <title>A5uk — 极简个人站</title>
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="shell">
+    <header class="site-header">
+      <a class="brand-link" href="./">
+        <span class="brand-mark" aria-hidden="true">
+          <svg class="icon-lg" viewBox="0 0 24 24" fill="none" stroke="#d69c52" stroke-width="1.6" stroke-linecap="square" stroke-linejoin="miter">
+            <polygon points="12,3 21,12 12,21 3,12" />
+            <circle cx="12" cy="12" r="2.2" fill="#c2422d" stroke="none" />
+          </svg>
+        </span>
+        <span class="brand-wordmark">A5uk</span>
+      </a>
+      <span class="header-tag">NODE-01 // STANDALONE</span>
+    </header>
+
+    <main class="home-main">
+      <section class="hero" aria-label="站点简介">
+        <div class="hero-eyebrow">
+          <span class="pip" aria-hidden="true"></span>
+          <span>PERSONAL TERMINAL</span>
+        </div>
+        <h1 class="hero-title">A5uk</h1>
+        <p class="hero-desc">
+          一处极简、复古、低干扰的个人站点。当前仅启用远程状态控制台，其余轻量工具将按需逐步添置。
+        </p>
+        <div class="hero-rule" aria-hidden="true">
+          <span class="hero-rule-line"></span>
+          <span class="hero-rule-label">INDEX</span>
+        </div>
+      </section>
+
+      <section aria-label="站点入口">
+        <div class="dir-section-head">
+          <span class="dir-heading">入口目录</span>
+          <span class="dir-count">01 ACTIVE / 02 RESERVED</span>
+        </div>
+
+        <div class="dir-grid">
+          <a class="dir-card active" href="./aalc/">
+            <div class="dir-card-top">
+              <span class="dir-index">01</span>
+              <span class="dir-icon-box" aria-hidden="true">
+                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                  <polyline points="4 17 10 11 4 5" />
+                  <line x1="12" y1="19" x2="20" y2="19" />
+                </svg>
+              </span>
+            </div>
+            <h2 class="dir-title">AALC 控制台</h2>
+            <p class="dir-desc">
+              查看运行状态、完成进度与日志尾行，下发白名单指令及按需加载截图。纯内存态运行，需口令验证进入。
+            </p>
+            <span class="dir-cta">
+              <span>进入控制台</span>
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="5" y1="12" x2="19" y2="12" />
+                <polyline points="12 5 19 12 12 19" />
+              </svg>
+            </span>
+          </a>
+
+          <div class="dir-card placeholder" aria-disabled="true">
+            <div class="dir-card-top">
+              <span class="dir-index">02</span>
+              <span class="dir-icon-box" aria-hidden="true">
+                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="4" y="4" width="16" height="16" rx="2" stroke-dasharray="3 3" />
+                  <line x1="12" y1="8" x2="12" y2="16" />
+                  <line x1="8" y1="12" x2="16" y2="12" />
+                </svg>
+              </span>
+            </div>
+            <h2 class="dir-title">预留席位</h2>
+            <p class="dir-desc">后续可挂入个人极简小工具。</p>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <span>纯内存服务 · 无第三方追踪</span>
+      <span>UNIT-01 / V0.1</span>
+    </footer>
+  </div>
+</body>
+</html>

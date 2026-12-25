@@ -1,0 +1,14 @@
+{
+  "name": "altare-personal-site",
+  "version": "0.1.0",
+  "private": true,
+  "description": "极简复古个人站与 AALC 纯内存远程控制台（零依赖 Node.js 单服务）",
+  "main": "server.js",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "test:smoke": "node test/smoke_test.js"
+  }
+}

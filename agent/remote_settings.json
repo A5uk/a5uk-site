@@ -1,0 +1,17 @@
+{
+  "server_base_url": "https://lxmusic.go.altare.global/aalc",
+  "token": "<REPLACE_WITH_SAME_AALC_REMOTE_TOKEN>",
+  "allow_insecure_http": false,
+  "aalc_dir": "D:\\files\\AALC",
+  "team_id": "1",
+  "exit_mode": 6,
+  "poll_seconds": 10,
+  "stall_minutes": 8,
+  "enable_screenshot": true,
+  "max_screenshot_bytes": 358400,
+  "auto_rescue_enabled": false,
+  "allow_remote_auto_rescue_toggle": true,
+  "auto_rescue_minutes": 15,
+  "auto_rescue_cooldown_minutes": 15,
+  "max_consecutive_auto_rescues": 3
+}
