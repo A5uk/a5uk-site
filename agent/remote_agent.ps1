@@ -11,7 +11,7 @@ if ([Enum]::IsDefined([Net.SecurityProtocolType], "Tls13")) {
 Add-Type -AssemblyName System.Drawing -ErrorAction SilentlyContinue
 Add-Type -AssemblyName System.Windows.Forms -ErrorAction SilentlyContinue
 
-$AgentVersion = "1.3.0"
+$AgentVersion = "1.3.1"
 $AllowedActions = @("start", "stop", "restart_aalc", "rescue_all", "screenshot", "apply_config")
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $SettingsPath = Join-Path $ScriptDir "remote_settings.json"

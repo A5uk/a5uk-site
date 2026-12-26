@@ -179,7 +179,7 @@ function Read-FileBytesShared([string]$Path) {
             $ms = New-Object System.IO.MemoryStream
             try {
                 $fs.CopyTo($ms)
-                return $ms.ToArray()
+                return ,$ms.ToArray()
             } finally {
                 $ms.Dispose()
             }
@@ -218,9 +218,9 @@ function Get-AalcConfigHash([string]$AalcDir, [string]$TeamId) {
         if ($null -ne $wtBytes) {
             # config.yaml 字节 + 0x00 + theme_pack_weight_team_<id>.yaml 字节
             $combined = New-Object byte[] ($cfgBytes.Length + 1 + $wtBytes.Length)
-            [System.Buffer]::BlockCopy($cfgBytes, 0, $combined, 0, $cfgBytes.Length)
+            [System.Buffer]::BlockCopy([byte[]]$cfgBytes, 0, $combined, 0, $cfgBytes.Length)
             $combined[$cfgBytes.Length] = 0
-            [System.Buffer]::BlockCopy($wtBytes, 0, $combined, $cfgBytes.Length + 1, $wtBytes.Length)
+            [System.Buffer]::BlockCopy([byte[]]$wtBytes, 0, $combined, $cfgBytes.Length + 1, $wtBytes.Length)
             return (Get-Sha256Hex16 $combined)
         }
     }
@@ -232,9 +232,9 @@ function Get-ConfigHashFromBytes([byte[]]$ConfigBytes, [byte[]]$WeightBytes) {
     if ($null -eq $ConfigBytes) { return "" }
     if ($null -ne $WeightBytes) {
         $combined = New-Object byte[] ($ConfigBytes.Length + 1 + $WeightBytes.Length)
-        [System.Buffer]::BlockCopy($ConfigBytes, 0, $combined, 0, $ConfigBytes.Length)
+        [System.Buffer]::BlockCopy([byte[]]$ConfigBytes, 0, $combined, 0, $ConfigBytes.Length)
         $combined[$ConfigBytes.Length] = 0
-        [System.Buffer]::BlockCopy($WeightBytes, 0, $combined, $ConfigBytes.Length + 1, $WeightBytes.Length)
+        [System.Buffer]::BlockCopy([byte[]]$WeightBytes, 0, $combined, $ConfigBytes.Length + 1, $WeightBytes.Length)
         return (Get-Sha256Hex16 $combined)
     }
     return (Get-Sha256Hex16 $ConfigBytes)
@@ -267,11 +267,11 @@ function Encode-Utf8PreserveMeta([string]$Text, [bool]$HasBom) {
     if ($HasBom) {
         $preamble = $enc.GetPreamble()
         $out = New-Object byte[] ($preamble.Length + $contentBytes.Length)
-        [System.Buffer]::BlockCopy($preamble, 0, $out, 0, $preamble.Length)
-        [System.Buffer]::BlockCopy($contentBytes, 0, $out, $preamble.Length, $contentBytes.Length)
-        return $out
+        [System.Buffer]::BlockCopy([byte[]]$preamble, 0, $out, 0, $preamble.Length)
+        [System.Buffer]::BlockCopy([byte[]]$contentBytes, 0, $out, $preamble.Length, $contentBytes.Length)
+        return ,$out
     }
-    return $contentBytes
+    return ,$contentBytes
 }
 
 function Split-YamlLines([string]$Text) {
