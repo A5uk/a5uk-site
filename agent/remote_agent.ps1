@@ -11,10 +11,17 @@ if ([Enum]::IsDefined([Net.SecurityProtocolType], "Tls13")) {
 Add-Type -AssemblyName System.Drawing -ErrorAction SilentlyContinue
 Add-Type -AssemblyName System.Windows.Forms -ErrorAction SilentlyContinue
 
-$AgentVersion = "1.2.0"
-$AllowedActions = @("start", "stop", "restart_aalc", "rescue_all", "screenshot")
+$AgentVersion = "1.3.0"
+$AllowedActions = @("start", "stop", "restart_aalc", "rescue_all", "screenshot", "apply_config")
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $SettingsPath = Join-Path $ScriptDir "remote_settings.json"
+$ConfigOpsPath = Join-Path $ScriptDir "config_ops.ps1"
+
+if (-not (Test-Path -LiteralPath $ConfigOpsPath -PathType Leaf)) {
+    Write-Host "[错误] 未找到配置模块: $ConfigOpsPath（请将 agent/ 目录内全部文件一并复制）" -ForegroundColor Red
+    exit 1
+}
+. $ConfigOpsPath
 
 function Get-CfgValue($Obj, [string]$Name, $Default) {
     if ($null -eq $Obj) { return $Default }
@@ -78,6 +85,8 @@ $streamFps = Clamp-Int (Get-CfgValue $cfg "stream_fps" 3) 1 4 3
 $streamFrameIntervalMs = [int][math]::Max(260, [math]::Round(1000.0 / $streamFps))
 $autoRescue = [bool](Get-CfgValue $cfg "auto_rescue_enabled" $false)
 $allowRemoteToggle = [bool](Get-CfgValue $cfg "allow_remote_auto_rescue_toggle" $true)
+$rawAllowConfigWrite = Get-CfgValue $cfg "allow_remote_config_write" $false
+$allowRemoteConfigWrite = ($rawAllowConfigWrite -is [bool] -and $rawAllowConfigWrite -eq $true)
 $autoRescueMin = Clamp-Int (Get-CfgValue $cfg "auto_rescue_minutes" 15) 5 240 15
 $autoRescueCooldownMin = Clamp-Int (Get-CfgValue $cfg "auto_rescue_cooldown_minutes" 15) 5 240 15
 $maxAutoRescue = Clamp-Int (Get-CfgValue $cfg "max_consecutive_auto_rescues" 3) 1 10 3
@@ -85,7 +94,7 @@ $maxAutoRescue = Clamp-Int (Get-CfgValue $cfg "max_consecutive_auto_rescues" 3) 
 # Validate server URL (HTTPS mandatory unless explicit loopback dev override)
 $parsedUri = $null
 if (-not [System.Uri]::TryCreate($baseUrl, [System.UriKind]::Absolute, [ref]$parsedUri)) {
-    Write-Host "[错误] server_base_url 格式无效，请填写完整地址（例如 https://lxmusic.go.altare.global/aalc）。" -ForegroundColor Red
+    Write-Host "[错误] server_base_url 格式无效，请填写完整地址（例如 https://a5uk.go.altare.global/aalc）。" -ForegroundColor Red
     exit 1
 }
 $scheme = $parsedUri.Scheme.ToLowerInvariant()
@@ -116,6 +125,8 @@ if ($teamId -notmatch '^[A-Za-z0-9_-]{1,16}$') {
 $aalcExe = Join-Path $aalcDir "AALC.exe"
 $configPath = Join-Path $aalcDir "config.yaml"
 $logPath = Join-Path $aalcDir "logs\debugLog.log"
+$presetsDir = Join-Path $ScriptDir "presets"
+$backupsDir = Join-Path $ScriptDir "backups"
 
 $lastSessionId = ""
 $lastSeq = 0
@@ -298,6 +309,22 @@ function Stop-Aalc() {
     return @{ ok = $true; message = "已停止 AALC.exe" }
 }
 
+function Stop-AalcGraceful([int]$TimeoutSec = 15) {
+    $procs = @(Get-AalcProcesses)
+    if ($procs.Count -eq 0) { return @{ ok = $true; message = "AALC 未在运行" } }
+    foreach ($p in $procs) {
+        try { [void]$p.CloseMainWindow() } catch {}
+    }
+    $deadline = (Get-Date).AddSeconds($TimeoutSec)
+    while ((Get-Date) -lt $deadline) {
+        Start-Sleep -Seconds 1
+        if (@(Get-AalcProcesses).Count -eq 0) {
+            return @{ ok = $true; message = "已优雅停止 AALC.exe" }
+        }
+    }
+    return @{ ok = $false; message = "等待 AALC.exe 优雅退出超时 (${TimeoutSec}s)，已中止写入（未强杀）" }
+}
+
 function Stop-Game() {
     $procs = @(Get-Process -Name "LimbusCompany" -ErrorAction SilentlyContinue)
     if ($procs.Count -gt 0) {
@@ -472,13 +499,29 @@ function Push-StreamFrame() {
     }
 }
 
-function Invoke-WhitelistCommand([string]$Action) {
+function Invoke-WhitelistCommand([string]$Action, $Cmd = $null) {
     switch -Exact -CaseSensitive ($Action) {
         "start"        { return Start-Aalc }
         "stop"         { return Stop-Aalc }
         "restart_aalc" { $null = Stop-Aalc; Start-Sleep -Seconds 3; return Start-Aalc }
         "rescue_all"   { $null = Stop-Aalc; Stop-Game; Start-Sleep -Seconds 5; return Start-Aalc }
         "screenshot"   { return Upload-Screenshot }
+        "apply_config" {
+            $cmdSid = if ($null -ne $Cmd) { [string](Get-CfgValue $Cmd "session_id" "") } else { "" }
+            $cmdSeq = if ($null -ne $Cmd) { [int](Get-CfgValue $Cmd "seq" 0) } else { 0 }
+            $cmdParams = if ($null -ne $Cmd) { Get-CfgValue $Cmd "params" $null } else { $null }
+            return Invoke-ApplyConfigCommand `
+                -ScriptDir $ScriptDir `
+                -AalcDir $aalcDir `
+                -TeamId $teamId `
+                -AllowRemoteConfigWrite $allowRemoteConfigWrite `
+                -SessionId $cmdSid `
+                -Seq $cmdSeq `
+                -Params $cmdParams `
+                -GetAalcProcs { Get-AalcProcesses } `
+                -StopGraceful { param($t) Stop-AalcGraceful -TimeoutSec $t } `
+                -StartAalc { Start-Aalc }
+        }
         default        { return @{ ok = $false; message = "已拒绝非白名单指令" } }
     }
 }
@@ -487,10 +530,12 @@ Write-Host "=====================================================" -ForegroundCo
 Write-Host "  AALC 远程遥控代理 v$AgentVersion (建议放在 admin 桌面运行)" -ForegroundColor Cyan
 Write-Host "  上报地址: $baseUrl" -ForegroundColor Gray
 Write-Host "  轮询间隔: ${pollSec}s | 截图: $enableShot | 画面流: $effectiveEnableStream (${streamFps}fps, 上限 $([math]::Round($maxStreamFrameBytes / 1024))KB) | 自动重救: $autoRescue (允许远程切换: $allowRemoteToggle)" -ForegroundColor Gray
+Write-Host "  远程改配置总开关 (allow_remote_config_write): $allowRemoteConfigWrite (仅本地可改，false 时仅只读快照与预演)" -ForegroundColor Gray
 Write-Host "=====================================================" -ForegroundColor Cyan
 Write-Host ""
 
 $nextReportAt = [DateTime]::UtcNow
+$immediateReport = $false
 $nextDesiredAt = [DateTime]::UtcNow
 $nextFrameAt = [DateTime]::UtcNow
 
@@ -504,6 +549,7 @@ while ($true) {
     }
 
     if ($nowUtc -ge $nextReportAt) {
+        $immediateReport = $false
         try {
             $aalcProcs = @(Get-AalcProcesses)
             $gameProcs = @(Get-Process -Name "LimbusCompany" -ErrorAction SilentlyContinue)
@@ -512,6 +558,17 @@ while ($true) {
 
             $cfgText = Read-SharedText $configPath
             $stats = Parse-ConfigStats -Text $cfgText -TeamId $teamId
+            $configHash = Get-AalcConfigHash -AalcDir $aalcDir -TeamId $teamId
+            $configMtime = ""
+            if (Test-Path -LiteralPath $configPath -PathType Leaf) {
+                try {
+                    $ci = Get-Item -LiteralPath $configPath -ErrorAction Stop
+                    $configMtime = $ci.LastWriteTime.ToString("yyyy-MM-dd HH:mm:ss")
+                } catch {}
+            }
+            $configSnapshot = Get-AalcConfigSnapshot -Text $cfgText -TeamId $teamId
+            $availablePresets = @(Get-AvailablePresets -PresetsDir $presetsDir)
+            $availableBackups = @(Get-AvailableBackups -BackupsDir $backupsDir -MaxItems 10)
 
             $logAgeSec = -1
             $logUpdatedAt = ""
@@ -576,9 +633,16 @@ while ($true) {
                 auto_rescue_enabled = $autoRescue
                 auto_rescue_tripped = $autoRescueTripped
                 allow_remote_auto_rescue_toggle = $allowRemoteToggle
+                allow_remote_config_write = $allowRemoteConfigWrite
+                exit_mode = $exitMode
+                config_hash = $configHash
+                config_mtime = $configMtime
+                config_snapshot = $configSnapshot
+                available_presets = $availablePresets
+                available_backups = $availableBackups
                 agent_version = $AgentVersion
                 last_command_result = $lastCmdResult
-            } | ConvertTo-Json -Depth 4 -Compress
+            } | ConvertTo-Json -Depth 6 -Compress
 
             $bodyBytes = [System.Text.Encoding]::UTF8.GetBytes($payload)
             $postHeaders = @{ "Authorization" = "Bearer $token"; "Content-Type" = "application/json; charset=utf-8" }
@@ -629,7 +693,7 @@ while ($true) {
                     $lastSessionId = $cmdSid
                     $lastSeq = $cmdSeq
                     Write-Host "[$(Get-Date -Format 'HH:mm:ss')] 执行远程指令: $action (#$cmdSeq)" -ForegroundColor Cyan
-                    $execRes = Invoke-WhitelistCommand $action
+                    $execRes = Invoke-WhitelistCommand -Action $action -Cmd $cmd
                     $okFlag = [bool]$execRes.ok
                     $msgText = [string]$execRes.message
                     $color = if ($okFlag) { "Green" } else { "Red" }
@@ -642,12 +706,25 @@ while ($true) {
                         message = $msgText
                         at = (Get-Date -Format 'HH:mm:ss')
                     }
+                    if ($action -eq "apply_config") {
+                        foreach ($ek in @("code", "dry_run", "apply_mode", "preset_id", "old_config_hash", "new_config_hash", "backup_id", "diff", "skipped_keys")) {
+                            if ($execRes.ContainsKey($ek) -and $null -ne $execRes[$ek]) {
+                                $lastCmdResult[$ek] = $execRes[$ek]
+                            }
+                        }
+                        # 配置指令执行完毕立即补发一次上报（回传回执与最新快照，避免等待轮询间隔）
+                        $immediateReport = $true
+                    }
                 }
             }
         } catch {
             Write-Host "[$(Get-Date -Format 'HH:mm:ss')] 上报失败（容器休眠或网络抖动，下轮自动重试）: $($_.Exception.Message)" -ForegroundColor Yellow
         }
-        $nextReportAt = [DateTime]::UtcNow.AddSeconds($pollSec)
+        if ($immediateReport) {
+            $nextReportAt = [DateTime]::UtcNow.AddMilliseconds(200)
+        } else {
+            $nextReportAt = [DateTime]::UtcNow.AddSeconds($pollSec)
+        }
     }
 
     $nowUtc = [DateTime]::UtcNow

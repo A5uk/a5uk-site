@@ -9,6 +9,8 @@
   },
   "scripts": {
     "start": "node server.js",
-    "test:smoke": "node test/smoke_test.js"
+    "test:smoke": "node test/smoke_test.js",
+    "test:config": "node test/config_test.js",
+    "test": "node test/smoke_test.js && node test/config_test.js"
   }
 }

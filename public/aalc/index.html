@@ -15,7 +15,7 @@
   <meta name="twitter:card" content="summary" />
   <title>AALC 控制台 — A5uk</title>
   <link rel="icon" type="image/svg+xml" href="../favicon.svg" />
-  <link rel="stylesheet" href="../styles.css?v=20261226-1301" />
+  <link rel="stylesheet" href="../styles.css?v=20261226-1330" />
 </head>
 <body data-theme="aalc">
   <a class="skip-link" href="#console-main">跳至控制台内容</a>
@@ -265,7 +265,6 @@
           <div id="cmdMsg" class="msg" role="status" aria-live="polite"></div>
         </section>
 
-        <!-- 自动重救开关（默认关） -->
         <section class="panel" aria-label="自动重救策略">
           <div class="panel-head">
             <span class="panel-title">
@@ -440,8 +439,8 @@
           </div>
         </section>
 
-        <!-- 网页配置（暂未开放占位） -->
-        <section class="panel" aria-label="网页配置">
+        <!-- 06 配置管理（一期：只读快照 + 预设切换 + 把数，写入默认锁定） -->
+        <section class="panel" aria-label="配置管理">
           <div class="panel-head">
             <span class="panel-title">
               <span class="station-code" aria-hidden="true">06</span>
@@ -456,17 +455,141 @@
                 <line x1="9" y1="8" x2="15" y2="8" />
                 <line x1="17" y1="16" x2="23" y2="16" />
               </svg>
-              <span>网页配置</span>
+              <span>配置管理</span>
             </span>
-            <span class="panel-meta">CONFIG</span>
+            <span id="cfgWriteBadge" class="badge">写入状态未知</span>
           </div>
-          <p class="auth-desc">
-            暂未开放。预设切换、镜牢把数等配置后续在此调整；当前请在电脑端本地切换。
-          </p>
-          <button type="button" class="btn btn-sm" disabled aria-disabled="true">
-            <span class="btn-label">暂未开放</span>
-          </button>
+
+          <div id="cfgWriteNotice" class="notice hidden" role="status">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="11" width="18" height="11" rx="2" />
+              <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+            </svg>
+            <div id="cfgWriteNoticeText">电脑端未开启远程配置写入，当前仅支持只读快照与预演（dry_run）。</div>
+          </div>
+
+          <!-- 只读快照 -->
+          <div class="cfg-section">
+            <div class="cfg-subhead">
+              <span>当前配置快照（只读）</span>
+              <span id="cfgMetaText" class="panel-meta">hash --</span>
+            </div>
+            <div id="cfgSnapshotGrid" class="cfg-kv-grid">
+              <div class="cfg-kv"><span class="cfg-k">把数上限</span><span id="csMirrorCount" class="cfg-v">--</span></div>
+              <div class="cfg-kv"><span class="cfg-k">镜牢模式</span><span id="csHardMirror" class="cfg-v">--</span></div>
+              <div class="cfg-kv"><span class="cfg-k">周常加成</span><span id="csWeekly" class="cfg-v">--</span></div>
+              <div class="cfg-kv"><span class="cfg-k">3 层退出</span><span id="csFloor3" class="cfg-v">--</span></div>
+              <div class="cfg-kv"><span class="cfg-k">禁用 3 技能</span><span id="csAvoidS3" class="cfg-v">--</span></div>
+              <div class="cfg-kv"><span class="cfg-k">使用星光</span><span id="csStarlight" class="cfg-v">--</span></div>
+              <div class="cfg-kv"><span class="cfg-k">商店买卖/疗</span><span id="csTeamFlags" class="cfg-v">--</span></div>
+              <div class="cfg-kv"><span class="cfg-k">跳过商店 / 开局星光</span><span id="csTeamArrays" class="cfg-v">--</span></div>
+            </div>
+            <div class="cfg-locked-row" aria-label="硬锁定只读项">
+              <span class="cfg-locked-title">硬锁定只读：</span>
+              <span id="csLockedText" class="cfg-locked-vals">team_id -- · background_click -- · win_input_type -- · use_post_message -- · exit_mode --</span>
+            </div>
+            <div id="cfgBackupRow" class="cfg-backup-row hidden">
+              <span id="cfgBackupSummary" class="panel-meta">本地备份：0 份</span>
+            </div>
+          </div>
+
+          <!-- 编辑表单 -->
+          <div class="cfg-section">
+            <div class="cfg-subhead">
+              <span>变更配置（预演后再确认应用）</span>
+              <span class="panel-meta">需配合 hash 乐观锁</span>
+            </div>
+
+            <div class="cfg-form-grid">
+              <div class="cfg-field cfg-field-wide">
+                <label class="field-label" for="cfgPresetSelect">配置预设（白名单）</label>
+                <select id="cfgPresetSelect" class="text-input cfg-select">
+                  <option value="">不切换预设（仅调整把数）</option>
+                </select>
+                <div id="cfgPresetMeta" class="cfg-preset-meta"></div>
+              </div>
+
+              <div class="cfg-field">
+                <label class="field-label" for="cfgMirrorCountInput">目标把数 (1–50，可选)</label>
+                <input id="cfgMirrorCountInput" class="text-input cfg-input" type="number" min="1" max="50" step="1" inputmode="numeric" placeholder="留空表示不改" />
+              </div>
+
+              <div class="cfg-field">
+                <label class="field-label" for="cfgApplyModeSelect">写入模式</label>
+                <select id="cfgApplyModeSelect" class="text-input cfg-select">
+                  <option value="save_only">仅待机写入 (save_only)</option>
+                  <option value="stop_apply_start">停机写入并重启 (stop_apply_start)</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="cfg-btn-row">
+              <button id="cfgDryRunBtn" type="button" class="btn">
+                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <circle cx="11" cy="11" r="8" />
+                  <line x1="21" y1="21" x2="16.65" y2="16.65" />
+                </svg>
+                <span>预演变更</span>
+              </button>
+              <button id="cfgApplyBtn" type="button" class="btn btn-primary" disabled>
+                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="20 6 9 17 4 12" />
+                </svg>
+                <span>应用配置</span>
+              </button>
+            </div>
+
+            <!-- 二次确认区 -->
+            <div id="cfgConfirmBar" class="confirm-bar hidden" role="alertdialog" aria-labelledby="cfgConfirmText">
+              <span id="cfgConfirmText" class="confirm-text"></span>
+              <div class="confirm-actions">
+                <button id="cfgConfirmCancelBtn" type="button" class="btn btn-sm btn-ghost">取消</button>
+                <button id="cfgConfirmOkBtn" type="button" class="btn btn-sm btn-danger">确认写入</button>
+              </div>
+            </div>
+
+            <div id="cfgMsg" class="msg" role="status" aria-live="polite"></div>
+          </div>
+
+          <!-- 预演 diff / 最近配置回执 -->
+          <div id="cfgResultBox" class="cfg-result hidden">
+            <div class="cfg-subhead">
+              <span id="cfgResultTitle">配置回执</span>
+              <span id="cfgResultCode" class="badge">--</span>
+            </div>
+            <div id="cfgResultMeta" class="cfg-result-meta"></div>
+            <div id="cfgConflictBanner" class="notice bad hidden">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
+                <line x1="12" y1="9" x2="12" y2="13" />
+                <line x1="12" y1="17" x2="12.01" y2="17" />
+              </svg>
+              <div>配置快照已过期或发生并发修改（CONFLICT）。请点击右上「立即刷新」核对最新配置后，重新预演再提交。</div>
+            </div>
+            <div id="cfgSkippedBanner" class="notice hidden">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="10" />
+                <line x1="12" y1="8" x2="12" y2="12" />
+                <line x1="12" y1="16" x2="12.01" y2="16" />
+              </svg>
+              <div id="cfgSkippedText"></div>
+            </div>
+            <div id="cfgDiffWrap" class="cfg-diff-wrap hidden">
+              <table class="cfg-diff-table" aria-label="变更字段对比">
+                <thead>
+                  <tr>
+                    <th>字段</th>
+                    <th>原值</th>
+                    <th>目标值</th>
+                  </tr>
+                </thead>
+                <tbody id="cfgDiffBody"></tbody>
+              </table>
+            </div>
+          </div>
         </section>
+
+        <!-- 自动重救开关（默认关） -->
       </div>
     </main>
 
@@ -483,6 +606,6 @@
     </footer>
   </div>
 
-  <script src="./aalc.js?v=20261226-1301"></script>
+  <script src="./aalc.js?v=20261226-1330"></script>
 </body>
 </html>

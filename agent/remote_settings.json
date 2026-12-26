@@ -1,5 +1,5 @@
 {
-  "server_base_url": "https://lxmusic.go.altare.global/aalc",
+  "server_base_url": "https://a5uk.go.altare.global/aalc",
   "token": "<REPLACE_WITH_SAME_AALC_REMOTE_TOKEN>",
   "allow_insecure_http": false,
   "aalc_dir": "D:\\files\\AALC",
@@ -14,6 +14,7 @@
   "stream_fps": 3,
   "auto_rescue_enabled": false,
   "allow_remote_auto_rescue_toggle": true,
+  "allow_remote_config_write": false,
   "auto_rescue_minutes": 15,
   "auto_rescue_cooldown_minutes": 15,
   "max_consecutive_auto_rescues": 3

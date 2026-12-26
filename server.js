@@ -97,11 +97,46 @@ const STARTED_AT = Date.now();
 const COOKIE_NAME = 'aalc_sid';
 const COOKIE_PATH = BASE_PATH || '/';
 
-const ALLOWED_ACTIONS = new Set(['start', 'stop', 'restart_aalc', 'rescue_all', 'screenshot']);
+const ALLOWED_ACTIONS = new Set(['start', 'stop', 'restart_aalc', 'rescue_all', 'screenshot', 'apply_config']);
+const ALLOWED_PRESET_IDS = new Set([
+  '1_fast_normal_burn',
+  '2_fast_no_shop',
+  '3_save_starlight',
+  '4_weekly_hard',
+]);
+const ALLOWED_APPLY_MODES = new Set(['save_only', 'stop_apply_start']);
+const ALLOWED_RESULT_CODES = new Set([
+  'OK',
+  'DRY_RUN',
+  'CONFLICT',
+  'AALC_RUNNING',
+  'CONFIG_WRITE_DISABLED',
+  'VALIDATION_FAILED',
+  'WRITE_FAILED_ROLLED_BACK',
+  'LOCK_BUSY',
+  'STOP_TIMEOUT',
+  'RESTART_FAILED',
+  'INTERNAL_ERROR',
+]);
+const ALLOWED_COMMAND_TOP_KEYS = new Set(['action', 'params']);
+const ALLOWED_APPLY_PARAM_KEYS = new Set([
+  'preset_id',
+  'set_mirror_count',
+  'apply_mode',
+  'dry_run',
+  'expected_config_hash',
+]);
+const FORBIDDEN_PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const HASH_RE = /^[a-f0-9]{16}$/;
+const PRESET_ID_RE = /^[A-Za-z0-9_-]{1,48}$/;
+const BACKUP_ID_RE = /^\d{8}_\d{6}_(local|remote)(_\d+)?$/;
+const SAFE_IDENT_RE = /^[A-Za-z0-9_-]{1,24}$/;
+const SAFE_TEAM_ID_RE = /^[A-Za-z0-9_-]{1,16}$/;
+
 const MAX_URL_LENGTH = 2048;
 const MAX_AUTH_HEADER_BYTES = 512;
 const MAX_LOGIN_BYTES = 1024;
-const MAX_COMMAND_BYTES = 1024;
+const MAX_COMMAND_BYTES = 2048;
 const MAX_CONFIG_BYTES = 1024;
 const MAX_REPORT_BYTES = 32 * 1024;
 const MAX_SHOT_BYTES = 350 * 1024;
@@ -127,6 +162,13 @@ const STREAM_VIEWER_TIMEOUT_MS = parseClampedEnvMs('AALC_STREAM_VIEWER_TIMEOUT_M
 const BODY_TIMEOUT_MS = 10_000;
 const CMD_TTL_SEC = 60;
 const SAME_ACTION_COOLDOWN_MS = 1500;
+const CONFIG_APPLY_COOLDOWN_MS = 5000;
+const MIN_MIRROR_COUNT = 1;
+const MAX_MIRROR_COUNT = 50;
+const MAX_PRESETS = 16;
+const MAX_BACKUPS = 10;
+const MAX_DIFF_ITEMS = 40;
+const MAX_SKIPPED_KEYS = 40;
 const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
 const MAX_SESSIONS = 20;
 const MAX_LOG_LINES = 20;
@@ -191,8 +233,10 @@ const state = {
   pendingCommand: null,
   lastDeliveredCommand: null,
   lastCommandResult: null,
+  lastConfigResult: null,
   lastCommandIssuedAt: 0,
   lastCommandIssuedAction: '',
+  lastConfigApplyAt: 0,
   cmdSeq: 0,
   autoRescueEnabled: false,
   autoRescueUpdatedAt: 0,
@@ -249,6 +293,10 @@ function isPlainObject(v) {
   return proto === Object.prototype || proto === null;
 }
 
+function sanitizeSingleLine(val, maxLen) {
+  return sanitizeText(val, maxLen).replace(/\n/g, ' ').trim();
+}
+
 function sanitizeText(val, maxLen) {
   if (typeof val !== 'string') return '';
   let s = val
@@ -278,6 +326,145 @@ function clampNumber(val, min, max, fallback = 0, decimals = 1) {
   return Math.round(clamped * f) / f;
 }
 
+function hasForbiddenProtoKeys(obj) {
+  if (obj === null || typeof obj !== 'object') return false;
+  for (const key of Object.getOwnPropertyNames(obj)) {
+    if (FORBIDDEN_PROTO_KEYS.has(key)) return true;
+  }
+  return false;
+}
+
+function sanitizeBitArray(raw, expectedLen) {
+  if (!Array.isArray(raw) || raw.length !== expectedLen) return null;
+  const out = [];
+  for (let i = 0; i < expectedLen; i++) {
+    const v = raw[i];
+    if (typeof v !== 'number' || !Number.isInteger(v) || (v !== 0 && v !== 1)) {
+      return null;
+    }
+    out.push(v);
+  }
+  return out;
+}
+
+function sanitizeConfigSnapshot(raw) {
+  if (!isPlainObject(raw)) return null;
+  const out = {};
+  let hasAny = false;
+
+  if (typeof raw.set_mirror_count === 'number' && Number.isInteger(raw.set_mirror_count)
+      && raw.set_mirror_count >= MIN_MIRROR_COUNT && raw.set_mirror_count <= 9999) {
+    out.set_mirror_count = raw.set_mirror_count;
+    hasAny = true;
+  }
+  for (const bk of ['hard_mirror', 'no_weekly_bonuses', 'floor_3_exit', 'mirror_keyboard_navigation', 'background_click', 'use_post_message']) {
+    if (typeof raw[bk] === 'boolean') {
+      out[bk] = raw[bk];
+      hasAny = true;
+    }
+  }
+  if (typeof raw.win_input_type === 'string' && SAFE_IDENT_RE.test(raw.win_input_type)) {
+    out.win_input_type = raw.win_input_type;
+    hasAny = true;
+  }
+  if (typeof raw.team_id === 'string' && SAFE_TEAM_ID_RE.test(raw.team_id)) {
+    out.team_id = raw.team_id;
+    hasAny = true;
+  }
+
+  if (isPlainObject(raw.team)) {
+    const teamOut = {};
+    let hasTeam = false;
+    for (const tk of ['avoid_skill_3', 'use_starlight', 'do_not_buy', 'do_not_fuse', 'do_not_sell', 'do_not_heal']) {
+      if (typeof raw.team[tk] === 'boolean') {
+        teamOut[tk] = raw.team[tk];
+        hasTeam = true;
+      }
+    }
+    const ignoreShop = sanitizeBitArray(raw.team.ignore_shop, 5);
+    if (ignoreShop !== null) {
+      teamOut.ignore_shop = ignoreShop;
+      hasTeam = true;
+    }
+    const openingBonus = sanitizeBitArray(raw.team.opening_bonus, 10);
+    if (openingBonus !== null) {
+      teamOut.opening_bonus = openingBonus;
+      hasTeam = true;
+    }
+    if (hasTeam) {
+      out.team = teamOut;
+      hasAny = true;
+    }
+  }
+
+  return hasAny ? out : null;
+}
+
+function sanitizeAvailablePresets(raw) {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set();
+  const out = [];
+  for (let i = 0; i < raw.length && out.length < MAX_PRESETS; i++) {
+    const item = raw[i];
+    if (!isPlainObject(item)) continue;
+    const id = typeof item.id === 'string' ? item.id.trim() : '';
+    if (!PRESET_ID_RE.test(id) || !ALLOWED_PRESET_IDS.has(id) || seen.has(id)) continue;
+    seen.add(id);
+    const entry = {
+      id,
+      name: sanitizeSingleLine(typeof item.name === 'string' ? item.name : id, 64) || id,
+      description: sanitizeSingleLine(typeof item.description === 'string' ? item.description : '', 160),
+      has_weekly_warning: Boolean(item.has_weekly_warning),
+      has_hard_mirror_warning: Boolean(item.has_hard_mirror_warning),
+      has_starlight_warning: Boolean(item.has_starlight_warning),
+    };
+    if (typeof item.schema_version === 'number' && Number.isInteger(item.schema_version)
+        && item.schema_version >= 1 && item.schema_version <= 99) {
+      entry.schema_version = item.schema_version;
+    }
+    out.push(entry);
+  }
+  return out;
+}
+
+function sanitizeAvailableBackups(raw) {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set();
+  const out = [];
+  for (let i = 0; i < raw.length && out.length < MAX_BACKUPS; i++) {
+    const item = raw[i];
+    if (!isPlainObject(item)) continue;
+    const id = typeof item.id === 'string' ? item.id.trim() : '';
+    if (!BACKUP_ID_RE.test(id) || seen.has(id)) continue;
+    seen.add(id);
+    const source = item.source === 'local' || item.source === 'remote' ? item.source : 'remote';
+    const entry = {
+      id,
+      created_at: sanitizeSingleLine(typeof item.created_at === 'string' ? item.created_at : '', 32),
+      source,
+      summary: sanitizeSingleLine(typeof item.summary === 'string' ? item.summary : '', 120),
+    };
+    if (typeof item.seq === 'number' && Number.isInteger(item.seq) && item.seq >= 0 && item.seq <= 1_000_000_000) {
+      entry.seq = item.seq;
+    }
+    if (typeof item.preset_id === 'string' && PRESET_ID_RE.test(item.preset_id) && ALLOWED_PRESET_IDS.has(item.preset_id)) {
+      entry.preset_id = item.preset_id;
+    }
+    out.push(entry);
+  }
+  return out;
+}
+
+function formatDiffScalar(val) {
+  if (val === null || val === undefined) return '';
+  if (typeof val === 'boolean' || typeof val === 'number') return String(val);
+  if (typeof val === 'string') return sanitizeSingleLine(val, 80);
+  if (Array.isArray(val) && val.length <= 16 && val.every((x) => x === 0 || x === 1)) {
+    return `[${val.join(', ')}]`;
+  }
+  return '';
+}
+
 function sanitizeCommandResult(raw) {
   if (!isPlainObject(raw)) return null;
   const action = sanitizeText(String(raw.action ?? ''), 32);
@@ -294,7 +481,128 @@ function sanitizeCommandResult(raw) {
   if (typeof raw.seq === 'number' && Number.isInteger(raw.seq) && raw.seq >= 0 && raw.seq <= 1_000_000_000) {
     out.seq = raw.seq;
   }
+  if (action === 'apply_config') {
+    if (typeof raw.code === 'string' && ALLOWED_RESULT_CODES.has(raw.code)) {
+      out.code = raw.code;
+    }
+    if (typeof raw.dry_run === 'boolean') {
+      out.dry_run = raw.dry_run;
+    }
+    if (typeof raw.apply_mode === 'string' && ALLOWED_APPLY_MODES.has(raw.apply_mode)) {
+      out.apply_mode = raw.apply_mode;
+    }
+    if (typeof raw.preset_id === 'string' && PRESET_ID_RE.test(raw.preset_id) && ALLOWED_PRESET_IDS.has(raw.preset_id)) {
+      out.preset_id = raw.preset_id;
+    }
+    if (typeof raw.old_config_hash === 'string' && HASH_RE.test(raw.old_config_hash)) {
+      out.old_config_hash = raw.old_config_hash;
+    }
+    if (typeof raw.new_config_hash === 'string' && HASH_RE.test(raw.new_config_hash)) {
+      out.new_config_hash = raw.new_config_hash;
+    }
+    if (typeof raw.backup_id === 'string' && BACKUP_ID_RE.test(raw.backup_id)) {
+      out.backup_id = raw.backup_id;
+    }
+    if (Array.isArray(raw.diff)) {
+      const diffOut = [];
+      for (let i = 0; i < raw.diff.length && diffOut.length < MAX_DIFF_ITEMS; i++) {
+        const d = raw.diff[i];
+        if (!isPlainObject(d)) continue;
+        const key = sanitizeSingleLine(typeof d.key === 'string' ? d.key : '', 64);
+        if (!key) continue;
+        diffOut.push({
+          key,
+          from: formatDiffScalar(d.from),
+          to: formatDiffScalar(d.to),
+        });
+      }
+      out.diff = diffOut;
+    }
+    if (Array.isArray(raw.skipped_keys)) {
+      const skOut = [];
+      for (let i = 0; i < raw.skipped_keys.length && skOut.length < MAX_SKIPPED_KEYS; i++) {
+        const sk = raw.skipped_keys[i];
+        if (typeof sk !== 'string') continue;
+        const clean = sanitizeSingleLine(sk, 64);
+        if (clean) skOut.push(clean);
+      }
+      out.skipped_keys = skOut;
+    }
+  }
   return out;
+}
+
+function validateApplyConfigPayload(data) {
+  if (hasForbiddenProtoKeys(data)) {
+    return { ok: false, error: 'FORBIDDEN_KEY' };
+  }
+  for (const key of Object.getOwnPropertyNames(data)) {
+    if (!ALLOWED_COMMAND_TOP_KEYS.has(key)) {
+      return { ok: false, error: 'UNKNOWN_FIELD' };
+    }
+  }
+  const params = data.params;
+  if (!isPlainObject(params)) {
+    return { ok: false, error: 'INVALID_PARAMS' };
+  }
+  if (hasForbiddenProtoKeys(params)) {
+    return { ok: false, error: 'FORBIDDEN_KEY' };
+  }
+  const paramKeys = Object.getOwnPropertyNames(params);
+  for (const key of paramKeys) {
+    if (!ALLOWED_APPLY_PARAM_KEYS.has(key)) {
+      return { ok: false, error: 'DISALLOWED_CONFIG_KEY' };
+    }
+  }
+
+  const out = {};
+  const hasOwn = (k) => Object.prototype.hasOwnProperty.call(params, k);
+
+  if (hasOwn('preset_id')) {
+    const pid = params.preset_id;
+    if (typeof pid !== 'string' || !PRESET_ID_RE.test(pid) || !ALLOWED_PRESET_IDS.has(pid)) {
+      return { ok: false, error: 'INVALID_PRESET_ID' };
+    }
+    out.preset_id = pid;
+  }
+
+  if (hasOwn('set_mirror_count')) {
+    const cnt = params.set_mirror_count;
+    if (typeof cnt !== 'number' || !Number.isInteger(cnt) || cnt < MIN_MIRROR_COUNT || cnt > MAX_MIRROR_COUNT) {
+      return { ok: false, error: 'INVALID_MIRROR_COUNT' };
+    }
+    out.set_mirror_count = cnt;
+  }
+
+  if (out.preset_id === undefined && out.set_mirror_count === undefined) {
+    return { ok: false, error: 'EMPTY_CONFIG_CHANGE' };
+  }
+
+  if (!hasOwn('apply_mode') || typeof params.apply_mode !== 'string' || !ALLOWED_APPLY_MODES.has(params.apply_mode)) {
+    return { ok: false, error: 'INVALID_APPLY_MODE' };
+  }
+  out.apply_mode = params.apply_mode;
+
+  if (hasOwn('dry_run')) {
+    if (typeof params.dry_run !== 'boolean') {
+      return { ok: false, error: 'INVALID_DRY_RUN' };
+    }
+    out.dry_run = params.dry_run;
+  } else {
+    out.dry_run = false;
+  }
+
+  if (hasOwn('expected_config_hash')) {
+    const h = params.expected_config_hash;
+    if (typeof h !== 'string' || !HASH_RE.test(h)) {
+      return { ok: false, error: 'INVALID_CONFIG_HASH' };
+    }
+    out.expected_config_hash = h;
+  } else if (!out.dry_run) {
+    return { ok: false, error: 'MISSING_CONFIG_HASH' };
+  }
+
+  return { ok: true, params: out };
 }
 
 function sanitizeStatus(raw) {
@@ -318,8 +626,15 @@ function sanitizeStatus(raw) {
   }
 
   const lastLogAt = sanitizeText(typeof raw.log_updated_at === 'string' ? raw.log_updated_at : '', 32);
+  const configHash = typeof raw.config_hash === 'string' && HASH_RE.test(raw.config_hash)
+    ? raw.config_hash
+    : '';
+  const configMtime = sanitizeSingleLine(typeof raw.config_mtime === 'string' ? raw.config_mtime : '', 32);
+  const configSnapshot = sanitizeConfigSnapshot(raw.config_snapshot);
+  const availablePresets = sanitizeAvailablePresets(raw.available_presets);
+  const availableBackups = sanitizeAvailableBackups(raw.available_backups);
 
-  return {
+  const out = {
     aalc_running: Boolean(raw.aalc_running),
     game_running: Boolean(raw.game_running),
     aalc_mem_mb: clampInt(raw.aalc_mem_mb, 0, 131072, 0),
@@ -341,8 +656,18 @@ function sanitizeStatus(raw) {
     allow_remote_auto_rescue_toggle: typeof raw.allow_remote_auto_rescue_toggle === 'boolean'
       ? raw.allow_remote_auto_rescue_toggle
       : true,
+    allow_remote_config_write: raw.allow_remote_config_write === true,
+    config_hash: configHash,
+    config_mtime: configMtime,
+    config_snapshot: configSnapshot,
+    available_presets: availablePresets,
+    available_backups: availableBackups,
     agent_version: sanitizeText(typeof raw.agent_version === 'string' ? raw.agent_version : '', 32),
   };
+  if (typeof raw.exit_mode === 'number' && Number.isInteger(raw.exit_mode) && raw.exit_mode >= 0 && raw.exit_mode <= 9) {
+    out.exit_mode = raw.exit_mode;
+  }
+  return out;
 }
 
 function isValidJpeg(buf, maxBytes = MAX_SHOT_BYTES) {
@@ -516,6 +841,7 @@ const limiters = {
   globalApi: new SlidingWindowLimiter(120, 60_000, 15_000),
   login: new SlidingWindowLimiter(12, 60_000, 60_000),
   command: new SlidingWindowLimiter(12, 60_000, 15_000),
+  configApply: new SlidingWindowLimiter(6, 60_000, 15_000),
   config: new SlidingWindowLimiter(12, 60_000, 15_000),
   report: new SlidingWindowLimiter(30, 60_000, 0),
   shotPost: new SlidingWindowLimiter(10, 60_000, 0),
@@ -2270,6 +2596,7 @@ async function handleAalcApi(req, res, sub, method, isHead, ip, searchParams = n
       pending_command: state.pendingCommand,
       last_delivered_command: state.lastDeliveredCommand,
       last_command_result: state.lastCommandResult,
+      last_config_result: state.lastConfigResult,
       auto_rescue_enabled: state.autoRescueEnabled,
       auto_rescue_updated_at: state.autoRescueUpdatedAt,
       screenshot_at: state.screenshotAt,
@@ -2302,6 +2629,9 @@ async function handleAalcApi(req, res, sub, method, isHead, ip, searchParams = n
     const cmdRes = sanitizeCommandResult(raw.last_command_result);
     if (cmdRes) {
       state.lastCommandResult = cmdRes;
+      if (cmdRes.action === 'apply_config') {
+        state.lastConfigResult = cmdRes;
+      }
     }
 
     clearExpiredCmd();
@@ -2345,12 +2675,87 @@ async function handleAalcApi(req, res, sub, method, isHead, ip, searchParams = n
       handleBodyError(res, err);
       return;
     }
+    if (hasForbiddenProtoKeys(data)) {
+      sendJson(res, 400, { ok: false, error: 'FORBIDDEN_KEY' });
+      return;
+    }
     const action = typeof data.action === 'string' ? data.action.trim() : '';
     if (!ALLOWED_ACTIONS.has(action)) {
       sendJson(res, 400, { ok: false, error: 'UNSUPPORTED_ACTION' });
       return;
     }
+
     const nowMs = Date.now();
+    if (action === 'apply_config') {
+      const check = validateApplyConfigPayload(data);
+      if (!check.ok) {
+        sendJson(res, 400, { ok: false, error: check.error });
+        return;
+      }
+      const cfgApplyLim = limiters.configApply.consume(ip);
+      if (!cfgApplyLim.allowed) {
+        sendRateLimited(res, cfgApplyLim.retryAfterSec);
+        return;
+      }
+      if (state.pendingCommand) {
+        sendJson(res, 409, {
+          ok: false,
+          error: 'COMMAND_PENDING',
+          pending_action: state.pendingCommand.action,
+          pending_seq: state.pendingCommand.seq,
+          message: '已有未执行指令等待代理拉取，请等待回执后再发送配置指令。',
+        });
+        return;
+      }
+      const p = check.params;
+      if (!p.dry_run && nowMs - state.lastConfigApplyAt < CONFIG_APPLY_COOLDOWN_MS) {
+        sendRateLimited(res, Math.ceil((CONFIG_APPLY_COOLDOWN_MS - (nowMs - state.lastConfigApplyAt)) / 1000));
+        return;
+      }
+      if (p.dry_run && action === state.lastCommandIssuedAction && nowMs - state.lastCommandIssuedAt < SAME_ACTION_COOLDOWN_MS) {
+        sendRateLimited(res, 2);
+        return;
+      }
+
+      state.cmdSeq += 1;
+      const createdAt = nowSec();
+      state.pendingCommand = {
+        id: crypto.randomBytes(12).toString('hex'),
+        session_id: SESSION_ID,
+        seq: state.cmdSeq,
+        action,
+        params: p,
+        created_at: createdAt,
+        expires_at: createdAt + CMD_TTL_SEC,
+      };
+      state.lastCommandIssuedAt = nowMs;
+      state.lastCommandIssuedAction = action;
+      if (!p.dry_run) {
+        state.lastConfigApplyAt = nowMs;
+      }
+      logEvent(
+        'INFO',
+        'CONFIG_CMD_QUEUED',
+        `seq=${state.cmdSeq} mode=${p.apply_mode} dry_run=${p.dry_run} preset=${p.preset_id || '-'} count=${p.set_mirror_count ?? '-'} hash=${p.expected_config_hash || '-'}`
+      );
+      sendJson(res, 200, {
+        ok: true,
+        command: state.pendingCommand,
+        replaced_action: null,
+      });
+      return;
+    }
+
+    if (state.pendingCommand && state.pendingCommand.action === 'apply_config') {
+      sendJson(res, 409, {
+        ok: false,
+        error: 'COMMAND_PENDING',
+        pending_action: 'apply_config',
+        pending_seq: state.pendingCommand.seq,
+        message: '配置指令正在等待代理拉取，请等待回执后再执行其他指令。',
+      });
+      return;
+    }
     if (action === state.lastCommandIssuedAction && nowMs - state.lastCommandIssuedAt < SAME_ACTION_COOLDOWN_MS) {
       sendRateLimited(res, 2);
       return;

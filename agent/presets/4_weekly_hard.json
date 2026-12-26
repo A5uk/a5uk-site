@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "id": "4_weekly_hard",
+  "name": "困难周常（1 把，吃周常加成）",
+  "description": "切换为困难镜牢 1 把并开启周常加成、恢复商店购买/回血与基础开局星光。打完记得切回普牢极速预设。",
+  "has_weekly_warning": true,
+  "config_top": {
+    "use_post_message": false,
+    "hard_mirror": true,
+    "no_weekly_bonuses": false,
+    "set_mirror_count": 1,
+    "floor_3_exit": false,
+    "mirror_keyboard_navigation": true
+  },
+  "config_team": {
+    "avoid_skill_3": false,
+    "do_not_buy": false,
+    "do_not_fuse": true,
+    "do_not_sell": true,
+    "do_not_heal": false,
+    "use_starlight": true,
+    "ignore_shop": [0, 1, 0, 1, 1],
+    "opening_bonus": [1, 0, 1, 1, 0, 0, 0, 0, 0, 0]
+  },
+  "theme_pack_weights": {
+    "bones": -5,
+    "骨断": -5,
+    "Hatred": -5,
+    "绝望": -5,
+    "chick": 4,
+    "地狱鸡": 4
+  }
+}

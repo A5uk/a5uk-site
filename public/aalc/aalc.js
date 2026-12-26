@@ -18,7 +18,57 @@
     restart_aalc: '轻救（重启 AALC）',
     rescue_all: '重救（重启游戏+AALC）',
     screenshot: '截取当前画面',
+    apply_config: '应用配置',
     auto_rescue: '自动重救',
+  };
+
+  const DEFAULT_PRESETS = [
+    {
+      id: '1_fast_normal_burn',
+      name: '普牢极速（烧伤）',
+      description: '普通 5 层镜牢极速预设（需电脑端放置 presets/1_fast_normal_burn.json）',
+      has_weekly_warning: false,
+      has_hard_mirror_warning: false,
+      has_starlight_warning: false,
+    },
+    {
+      id: '2_fast_no_shop',
+      name: '普牢全跳过商店',
+      description: '普通 5 层全跳过商店预设（需电脑端放置 presets/2_fast_no_shop.json）',
+      has_weekly_warning: false,
+      has_hard_mirror_warning: false,
+      has_starlight_warning: false,
+    },
+    {
+      id: '3_save_starlight',
+      name: '省星光模式',
+      description: '0 星光裸开预设（需电脑端放置 presets/3_save_starlight.json）',
+      has_weekly_warning: false,
+      has_hard_mirror_warning: false,
+      has_starlight_warning: false,
+    },
+    {
+      id: '4_weekly_hard',
+      name: '困难周常',
+      description: '困难镜牢吃周常加成预设（需电脑端放置 presets/4_weekly_hard.json）',
+      has_weekly_warning: true,
+      has_hard_mirror_warning: true,
+      has_starlight_warning: true,
+    },
+  ];
+
+  const RESULT_CODE_LABELS = {
+    OK: { text: '已应用', level: 'ok' },
+    DRY_RUN: { text: '预演', level: 'warn' },
+    CONFLICT: { text: '冲突', level: 'bad' },
+    AALC_RUNNING: { text: '运行中拒写', level: 'warn' },
+    CONFIG_WRITE_DISABLED: { text: '总开关关闭', level: 'warn' },
+    VALIDATION_FAILED: { text: '校验失败', level: 'bad' },
+    WRITE_FAILED_ROLLED_BACK: { text: '失败已回滚', level: 'bad' },
+    LOCK_BUSY: { text: '锁忙', level: 'warn' },
+    STOP_TIMEOUT: { text: '停机超时', level: 'bad' },
+    RESTART_FAILED: { text: '重启失败', level: 'bad' },
+    INTERNAL_ERROR: { text: '内部错误', level: 'bad' },
   };
 
   const HIGH_RISK_ACTIONS = {
@@ -110,6 +160,41 @@
     refreshBtn: el('refreshBtn'),
     footerHint: el('footerHint'),
     logoutBtn: el('logoutBtn'),
+    cfgWriteBadge: el('cfgWriteBadge'),
+    cfgWriteNotice: el('cfgWriteNotice'),
+    cfgWriteNoticeText: el('cfgWriteNoticeText'),
+    cfgMetaText: el('cfgMetaText'),
+    csMirrorCount: el('csMirrorCount'),
+    csHardMirror: el('csHardMirror'),
+    csWeekly: el('csWeekly'),
+    csFloor3: el('csFloor3'),
+    csAvoidS3: el('csAvoidS3'),
+    csStarlight: el('csStarlight'),
+    csTeamFlags: el('csTeamFlags'),
+    csTeamArrays: el('csTeamArrays'),
+    csLockedText: el('csLockedText'),
+    cfgBackupRow: el('cfgBackupRow'),
+    cfgBackupSummary: el('cfgBackupSummary'),
+    cfgPresetSelect: el('cfgPresetSelect'),
+    cfgPresetMeta: el('cfgPresetMeta'),
+    cfgMirrorCountInput: el('cfgMirrorCountInput'),
+    cfgApplyModeSelect: el('cfgApplyModeSelect'),
+    cfgDryRunBtn: el('cfgDryRunBtn'),
+    cfgApplyBtn: el('cfgApplyBtn'),
+    cfgConfirmBar: el('cfgConfirmBar'),
+    cfgConfirmText: el('cfgConfirmText'),
+    cfgConfirmCancelBtn: el('cfgConfirmCancelBtn'),
+    cfgConfirmOkBtn: el('cfgConfirmOkBtn'),
+    cfgMsg: el('cfgMsg'),
+    cfgResultBox: el('cfgResultBox'),
+    cfgResultTitle: el('cfgResultTitle'),
+    cfgResultCode: el('cfgResultCode'),
+    cfgResultMeta: el('cfgResultMeta'),
+    cfgConflictBanner: el('cfgConflictBanner'),
+    cfgSkippedBanner: el('cfgSkippedBanner'),
+    cfgSkippedText: el('cfgSkippedText'),
+    cfgDiffWrap: el('cfgDiffWrap'),
+    cfgDiffBody: el('cfgDiffBody'),
   };
 
   const cmdButtons = Array.from(document.querySelectorAll('[data-action]'));
@@ -135,6 +220,18 @@
   let latestShotBytes = 0;
   let awaitingShotBaseline = null;
   let activeView = 'boot';
+  let cfgRequestInFlight = false;
+  let currentAllowConfigWrite = false;
+  let currentConfigHash = '';
+  let reportedPresetsMap = new Map();
+  let lastPresetsSig = '';
+  let lastPreviewKey = '';
+  let lastPreviewHash = '';
+  let lastPreviewDiff = [];
+  let awaitingConfigSeq = null;
+  let awaitingConfigIsDryRun = false;
+  let pendingConfigWritePayload = null;
+  let currentHasPendingCmd = false;
 
   // Live stream player state (zero traffic until user clicks Play or Fullscreen)
   let streamPlaying = false;
@@ -456,6 +553,326 @@
     setMsg(ui.autoRescueMsg, '');
     setMsg(ui.streamMsg, '');
     setMsg(ui.shotMsg, '');
+    resetConfigPanel();
+  }
+
+  function fmtBoolZh(val, trueLabel = '开', falseLabel = '关') {
+    if (typeof val !== 'boolean') return '--';
+    return val ? trueLabel : falseLabel;
+  }
+
+  function getConfigSelectionKey() {
+    const preset = ui.cfgPresetSelect.value;
+    const countRaw = ui.cfgMirrorCountInput.value.trim();
+    const mode = ui.cfgApplyModeSelect.value;
+    return `${preset}|${countRaw}|${mode}`;
+  }
+
+  function clearConfigPreview(keepMsg = false) {
+    lastPreviewKey = '';
+    lastPreviewHash = '';
+    lastPreviewDiff = [];
+    pendingConfigWritePayload = null;
+    ui.cfgConfirmBar.classList.add('hidden');
+    if (!keepMsg) setMsg(ui.cfgMsg, '');
+    updateConfigButtons();
+  }
+
+  function updateConfigButtons() {
+    const busy = cfgRequestInFlight || awaitingConfigSeq !== null || currentHasPendingCmd;
+    ui.cfgDryRunBtn.disabled = busy;
+    const hasPreview = Boolean(
+      lastPreviewKey
+      && lastPreviewKey === getConfigSelectionKey()
+      && /^[a-f0-9]{16}$/.test(lastPreviewHash)
+      && (!currentConfigHash || currentConfigHash === lastPreviewHash)
+    );
+    const canWrite = currentAllowConfigWrite && hasPreview && !busy;
+    ui.cfgApplyBtn.disabled = !canWrite;
+    if (!currentAllowConfigWrite) {
+      ui.cfgApplyBtn.title = '电脑端未开启 allow_remote_config_write';
+    } else if (lastPreviewKey && currentConfigHash && currentConfigHash !== lastPreviewHash) {
+      ui.cfgApplyBtn.title = '配置快照已变化，请重新预演';
+    } else if (!hasPreview) {
+      ui.cfgApplyBtn.title = '请先点击「预演变更」预览 diff';
+    } else {
+      ui.cfgApplyBtn.title = '';
+    }
+  }
+
+  function resetConfigPanel() {
+    cfgRequestInFlight = false;
+    currentAllowConfigWrite = false;
+    currentConfigHash = '';
+    reportedPresetsMap = new Map();
+    lastPresetsSig = '';
+    awaitingConfigSeq = null;
+    awaitingConfigIsDryRun = false;
+    currentHasPendingCmd = false;
+    ui.cfgWriteBadge.textContent = '写入状态未知';
+    ui.cfgWriteBadge.className = 'badge';
+    ui.cfgWriteNotice.classList.add('hidden');
+    ui.cfgMetaText.textContent = 'hash --';
+    ui.csMirrorCount.textContent = '--';
+    ui.csHardMirror.textContent = '--';
+    ui.csWeekly.textContent = '--';
+    ui.csFloor3.textContent = '--';
+    ui.csAvoidS3.textContent = '--';
+    ui.csStarlight.textContent = '--';
+    ui.csTeamFlags.textContent = '--';
+    ui.csTeamArrays.textContent = '--';
+    ui.csLockedText.textContent = 'team_id -- · background_click -- · win_input_type -- · use_post_message -- · exit_mode --';
+    ui.cfgBackupRow.classList.add('hidden');
+    ui.cfgPresetMeta.replaceChildren();
+    ui.cfgResultBox.classList.add('hidden');
+    ui.cfgConflictBanner.classList.add('hidden');
+    ui.cfgSkippedBanner.classList.add('hidden');
+    ui.cfgDiffWrap.classList.add('hidden');
+    ui.cfgDiffBody.replaceChildren();
+    syncPresetOptions([]);
+    clearConfigPreview();
+  }
+
+  function syncPresetOptions(availablePresets) {
+    const list = Array.isArray(availablePresets) ? availablePresets : [];
+    const sig = list.map((p) => `${p.id}:${p.name}:${p.has_weekly_warning ? 1 : 0}:${p.has_hard_mirror_warning ? 1 : 0}:${p.has_starlight_warning ? 1 : 0}`).join('|');
+    if (sig === lastPresetsSig && ui.cfgPresetSelect.options.length > 1) return;
+    lastPresetsSig = sig;
+    reportedPresetsMap = new Map();
+    for (const p of list) {
+      if (p && typeof p.id === 'string') reportedPresetsMap.set(p.id, p);
+    }
+
+    const prevVal = ui.cfgPresetSelect.value;
+    const frag = document.createDocumentFragment();
+    const emptyOpt = document.createElement('option');
+    emptyOpt.value = '';
+    emptyOpt.textContent = '不切换预设（仅调整把数）';
+    frag.appendChild(emptyOpt);
+
+    const hasReported = list.length > 0;
+    for (const base of DEFAULT_PRESETS) {
+      const rep = reportedPresetsMap.get(base.id);
+      const opt = document.createElement('option');
+      opt.value = base.id;
+      if (rep) {
+        opt.textContent = `${rep.name || base.name} (${base.id})`;
+      } else if (hasReported) {
+        opt.textContent = `${base.name} (${base.id} · 本地未放置)`;
+      } else {
+        opt.textContent = `${base.name} (${base.id})`;
+      }
+      frag.appendChild(opt);
+    }
+    ui.cfgPresetSelect.replaceChildren(frag);
+    if (prevVal) ui.cfgPresetSelect.value = prevVal;
+    renderSelectedPresetMeta();
+  }
+
+  function renderSelectedPresetMeta() {
+    ui.cfgPresetMeta.replaceChildren();
+    const pid = ui.cfgPresetSelect.value;
+    if (!pid) {
+      const span = document.createElement('span');
+      span.className = 'cfg-hint';
+      span.textContent = '仅调整 set_mirror_count，不改其他开关。';
+      ui.cfgPresetMeta.appendChild(span);
+      return;
+    }
+    const base = DEFAULT_PRESETS.find((p) => p.id === pid);
+    const rep = reportedPresetsMap.get(pid);
+    const info = rep || base;
+    if (!info) return;
+
+    const desc = document.createElement('div');
+    desc.className = 'cfg-hint';
+    desc.textContent = info.description || '';
+    ui.cfgPresetMeta.appendChild(desc);
+
+    const tags = document.createElement('div');
+    tags.className = 'cfg-tag-row';
+    if (reportedPresetsMap.size > 0 && !rep) {
+      const t = document.createElement('span');
+      t.className = 'cfg-tag warn';
+      t.textContent = '本地未检测到该预设文件';
+      tags.appendChild(t);
+    }
+    if (info.has_hard_mirror_warning) {
+      const t = document.createElement('span');
+      t.className = 'cfg-tag bad';
+      t.textContent = '困牢';
+      tags.appendChild(t);
+    }
+    if (info.has_weekly_warning) {
+      const t = document.createElement('span');
+      t.className = 'cfg-tag warn';
+      t.textContent = '可能消耗周常';
+      tags.appendChild(t);
+    }
+    if (info.has_starlight_warning) {
+      const t = document.createElement('span');
+      t.className = 'cfg-tag warn';
+      t.textContent = '可能消耗星光';
+      tags.appendChild(t);
+    }
+    if (tags.childNodes.length > 0) {
+      ui.cfgPresetMeta.appendChild(tags);
+    }
+  }
+
+  function renderConfigResult(cr) {
+    if (!cr || typeof cr !== 'object' || cr.action !== 'apply_config') {
+      ui.cfgResultBox.classList.add('hidden');
+      return;
+    }
+    ui.cfgResultBox.classList.remove('hidden');
+    ui.cfgResultTitle.textContent = cr.dry_run ? '预演结果（未写盘）' : '最近配置回执';
+    const metaInfo = RESULT_CODE_LABELS[cr.code] || (cr.ok === false ? { text: '失败', level: 'bad' } : { text: '完成', level: 'ok' });
+    ui.cfgResultCode.textContent = metaInfo.text;
+    ui.cfgResultCode.className = `badge ${metaInfo.level}`;
+
+    const parts = [];
+    if (cr.at) parts.push(`[${cr.at}]`);
+    if (Number.isInteger(cr.seq)) parts.push(`#${cr.seq}`);
+    if (cr.old_config_hash && cr.new_config_hash && cr.old_config_hash !== cr.new_config_hash) {
+      parts.push(`hash ${cr.old_config_hash} -> ${cr.new_config_hash}`);
+    } else if (cr.new_config_hash) {
+      parts.push(`hash ${cr.new_config_hash}`);
+    }
+    if (cr.backup_id) parts.push(`备份 ${cr.backup_id}`);
+    if (cr.message) parts.push(cr.message);
+    ui.cfgResultMeta.textContent = parts.join(' · ');
+
+    ui.cfgConflictBanner.classList.toggle('hidden', cr.code !== 'CONFLICT');
+
+    const skipped = Array.isArray(cr.skipped_keys) ? cr.skipped_keys : [];
+    if (skipped.length > 0) {
+      ui.cfgSkippedBanner.classList.remove('hidden');
+      ui.cfgSkippedText.textContent = `已跳过/剥离 ${skipped.length} 项（可能因硬锁定、未命中或格式不符）：${skipped.join(', ')}`;
+    } else {
+      ui.cfgSkippedBanner.classList.add('hidden');
+      ui.cfgSkippedText.textContent = '';
+    }
+
+    const diff = Array.isArray(cr.diff) ? cr.diff : [];
+    if (diff.length > 0) {
+      const frag = document.createDocumentFragment();
+      for (const item of diff) {
+        const tr = document.createElement('tr');
+        const tdKey = document.createElement('td');
+        tdKey.className = 'cfg-mono';
+        tdKey.textContent = String(item.key || '');
+        const tdFrom = document.createElement('td');
+        tdFrom.className = 'cfg-mono cfg-val-old';
+        tdFrom.textContent = String(item.from ?? '');
+        const tdTo = document.createElement('td');
+        tdTo.className = 'cfg-mono cfg-val-new';
+        tdTo.textContent = String(item.to ?? '');
+        tr.appendChild(tdKey);
+        tr.appendChild(tdFrom);
+        tr.appendChild(tdTo);
+        frag.appendChild(tr);
+      }
+      ui.cfgDiffBody.replaceChildren(frag);
+      ui.cfgDiffWrap.classList.remove('hidden');
+    } else {
+      ui.cfgDiffBody.replaceChildren();
+      ui.cfgDiffWrap.classList.add('hidden');
+    }
+  }
+
+  function renderConfigStatus(data, st) {
+    currentHasPendingCmd = Boolean(data.pending_command && typeof data.pending_command.action === 'string');
+
+    // 回执检测
+    const cfgRes = data.last_config_result
+      || (data.last_command_result && data.last_command_result.action === 'apply_config' ? data.last_command_result : null);
+    if (cfgRes) {
+      renderConfigResult(cfgRes);
+      if (awaitingConfigSeq !== null && Number.isInteger(cfgRes.seq) && cfgRes.seq >= awaitingConfigSeq) {
+        const wasDry = awaitingConfigIsDryRun;
+        awaitingConfigSeq = null;
+        awaitingConfigIsDryRun = false;
+        if (wasDry && cfgRes.ok && cfgRes.code === 'DRY_RUN') {
+          lastPreviewKey = getConfigSelectionKey();
+          lastPreviewHash = typeof cfgRes.old_config_hash === 'string' ? cfgRes.old_config_hash : currentConfigHash;
+          lastPreviewDiff = Array.isArray(cfgRes.diff) ? cfgRes.diff : [];
+          setMsg(ui.cfgMsg, '预演完成，请核对上方差异后点击「应用配置」进行二次确认。', 'ok');
+        } else if (wasDry) {
+          lastPreviewKey = '';
+          lastPreviewHash = '';
+          setMsg(ui.cfgMsg, `预演未完成：${cfgRes.message || cfgRes.code || '请刷新重试'}`, cfgRes.code === 'CONFLICT' ? 'warn' : 'bad');
+        } else if (cfgRes.ok) {
+          clearConfigPreview(true);
+          setMsg(ui.cfgMsg, cfgRes.message || '配置已应用并校验。', 'ok');
+        } else {
+          if (cfgRes.code === 'CONFLICT') clearConfigPreview(true);
+          setMsg(ui.cfgMsg, `应用失败：${cfgRes.message || cfgRes.code || '未知错误'}`, 'bad');
+        }
+      }
+    }
+
+    if (!st) {
+      updateConfigButtons();
+      return;
+    }
+
+    currentAllowConfigWrite = st.allow_remote_config_write === true;
+    currentConfigHash = typeof st.config_hash === 'string' ? st.config_hash : '';
+    ui.cfgWriteBadge.textContent = currentAllowConfigWrite ? '允许远程写入' : '写入已锁定(关)';
+    ui.cfgWriteBadge.className = `badge ${currentAllowConfigWrite ? 'ok' : 'warn'}`;
+    ui.cfgWriteNotice.classList.toggle('hidden', currentAllowConfigWrite);
+    if (!currentAllowConfigWrite) {
+      ui.cfgWriteNoticeText.textContent = '电脑端 remote_settings.json 中 allow_remote_config_write 为 false，写入/应用按钮已禁用（需在电脑端手动改 true）。预演（dry_run）只读预览仍可用。';
+    }
+
+    const mtimeText = st.config_mtime ? ` · ${st.config_mtime}` : '';
+    ui.cfgMetaText.textContent = currentConfigHash ? `hash ${currentConfigHash}${mtimeText}` : 'hash 不可用';
+
+    const snap = st.config_snapshot && typeof st.config_snapshot === 'object' ? st.config_snapshot : null;
+    const team = snap && snap.team && typeof snap.team === 'object' ? snap.team : null;
+
+    ui.csMirrorCount.textContent = snap && typeof snap.set_mirror_count === 'number' ? String(snap.set_mirror_count) : '--';
+    ui.csHardMirror.textContent = snap ? fmtBoolZh(snap.hard_mirror, '困牢 (true)', '普牢 (false)') : '--';
+    ui.csWeekly.textContent = snap ? fmtBoolZh(snap.no_weekly_bonuses, '不耗周常 (true)', '会耗周常 (false)') : '--';
+    ui.csFloor3.textContent = snap ? fmtBoolZh(snap.floor_3_exit, '启用 (true)', '关闭 (false)') : '--';
+    ui.csAvoidS3.textContent = team ? fmtBoolZh(team.avoid_skill_3, '禁用 (true)', '启用 (false)') : '--';
+    ui.csStarlight.textContent = team ? fmtBoolZh(team.use_starlight, '开启 (true)', '关闭 (false)') : '--';
+
+    if (team) {
+      const fParts = [
+        `禁买:${fmtBoolZh(team.do_not_buy, 'Y', 'N')}`,
+        `禁合:${fmtBoolZh(team.do_not_fuse, 'Y', 'N')}`,
+        `禁卖:${fmtBoolZh(team.do_not_sell, 'Y', 'N')}`,
+        `禁疗:${fmtBoolZh(team.do_not_heal, 'Y', 'N')}`,
+      ];
+      ui.csTeamFlags.textContent = fParts.join(' ');
+      const shopStr = Array.isArray(team.ignore_shop) ? team.ignore_shop.join('') : '--';
+      const bonusStr = Array.isArray(team.opening_bonus) ? team.opening_bonus.join('') : '--';
+      ui.csTeamArrays.textContent = `${shopStr} / ${bonusStr}`;
+    } else {
+      ui.csTeamFlags.textContent = '--';
+      ui.csTeamArrays.textContent = '--';
+    }
+
+    const teamIdStr = snap && snap.team_id ? snap.team_id : '--';
+    const bgClickStr = snap && typeof snap.background_click === 'boolean' ? String(snap.background_click) : '--';
+    const inputTypeStr = snap && snap.win_input_type ? snap.win_input_type : '--';
+    const postMsgStr = snap && typeof snap.use_post_message === 'boolean' ? String(snap.use_post_message) : '--';
+    const exitModeStr = typeof st.exit_mode === 'number' ? String(st.exit_mode) : '--';
+    ui.csLockedText.textContent = `team_id ${teamIdStr} · background_click ${bgClickStr} · win_input_type ${inputTypeStr} · use_post_message ${postMsgStr} · exit_mode ${exitModeStr}`;
+
+    const backups = Array.isArray(st.available_backups) ? st.available_backups : [];
+    if (backups.length > 0) {
+      const latest = backups[0];
+      ui.cfgBackupRow.classList.remove('hidden');
+      ui.cfgBackupSummary.textContent = `最近本地备份：共 ${backups.length} 份 · 最新 ${latest.id}${latest.created_at ? ` (${latest.created_at})` : ''}${latest.summary ? ` · ${latest.summary}` : ''}`;
+    } else {
+      ui.cfgBackupRow.classList.add('hidden');
+    }
+
+    syncPresetOptions(st.available_presets);
+    updateConfigButtons();
   }
 
   function stopPolling() {
@@ -618,6 +1035,7 @@
     }
 
     const st = data.status;
+    renderConfigStatus(data, st);
     if (!st || !data.last_report_at) {
       setBadge('等待上报', 'warn');
       ui.lastSeen.textContent = '尚未收到上报';
@@ -1601,6 +2019,9 @@
       pendingConfirmAction = null;
       pendingConfirmTrigger = null;
       closeCollapsible(ui.confirmBar, { restoreFocus: focusBack });
+    } else if (!ui.cfgConfirmBar.classList.contains('hidden')) {
+      pendingConfigWritePayload = null;
+      ui.cfgConfirmBar.classList.add('hidden');
     } else if (!ui.autoRescueConfirm.classList.contains('hidden')) {
       closeCollapsible(ui.autoRescueConfirm, { restoreFocus: ui.autoRescueSwitch });
     }
@@ -1622,6 +2043,167 @@
   });
   document.addEventListener('fullscreenchange', handleStreamFullscreenChange);
   document.addEventListener('webkitfullscreenchange', handleStreamFullscreenChange);
+  async function sendApplyConfig(payload, isDryRun) {
+    if (cfgRequestInFlight) return;
+    cfgRequestInFlight = true;
+    ui.cfgConfirmBar.classList.add('hidden');
+    pendingConfigWritePayload = null;
+    updateConfigButtons();
+    setMsg(ui.cfgMsg, isDryRun ? '正在排队预演指令（不写盘不停机）…' : '正在下发配置写入指令…');
+    try {
+      const res = await apiFetch('./api/command', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'apply_config', params: payload }),
+      });
+      if (res.status === 503) {
+        showView('unconfigured');
+        return;
+      }
+      if (res.status === 401) {
+        resetDashboardData();
+        showView('auth');
+        setMsg(ui.authMsg, '登录已失效，请重新验证。', 'warn');
+        return;
+      }
+      const data = await res.json();
+      if (res.status === 409) {
+        setMsg(ui.cfgMsg, data.message || '上一条指令尚未拉取，请等待回执后再试。', 'warn');
+        return;
+      }
+      if (res.status === 429) {
+        setMsg(ui.cfgMsg, '配置指令过于频繁，请稍候再试。', 'warn');
+        return;
+      }
+      if (!res.ok || !data.ok) {
+        setMsg(ui.cfgMsg, `下发失败：${data.error || '未知错误'}`, 'bad');
+        return;
+      }
+      const seq = data.command && Number.isInteger(data.command.seq) ? data.command.seq : null;
+      awaitingConfigSeq = seq;
+      awaitingConfigIsDryRun = isDryRun;
+      setMsg(ui.cfgMsg, `已排队${isDryRun ? '预演' : '写入'}指令${seq !== null ? ` #${seq}` : ''}，等待电脑代理执行并回传…`, 'ok');
+      schedulePoll(1200);
+    } catch {
+      setMsg(ui.cfgMsg, '请求失败，请检查网络连接。', 'bad');
+    } finally {
+      cfgRequestInFlight = false;
+      updateConfigButtons();
+    }
+  }
+
+  function buildConfigFormParams() {
+    const presetId = ui.cfgPresetSelect.value;
+    const countRaw = ui.cfgMirrorCountInput.value.trim();
+    const applyMode = ui.cfgApplyModeSelect.value;
+    const params = { apply_mode: applyMode };
+
+    if (presetId) {
+      params.preset_id = presetId;
+    }
+    if (countRaw !== '') {
+      if (!/^\d+$/.test(countRaw)) {
+        return { ok: false, error: '目标把数必须为 1–50 的整数。' };
+      }
+      const parsed = Number(countRaw);
+      if (!Number.isInteger(parsed) || parsed < 1 || parsed > 50) {
+        return { ok: false, error: '目标把数超出范围（允许 1–50）。' };
+      }
+      params.set_mirror_count = parsed;
+    }
+    if (!params.preset_id && params.set_mirror_count === undefined) {
+      return { ok: false, error: '请至少选择一个预设或填写目标把数。' };
+    }
+    if (applyMode !== 'save_only' && applyMode !== 'stop_apply_start') {
+      return { ok: false, error: '写入模式无效。' };
+    }
+    return { ok: true, params };
+  }
+
+  function buildConfirmMessage(params) {
+    const warnings = [];
+    const presetInfo = params.preset_id
+      ? (reportedPresetsMap.get(params.preset_id) || DEFAULT_PRESETS.find((p) => p.id === params.preset_id))
+      : null;
+
+    let hitsHard = Boolean(presetInfo && presetInfo.has_hard_mirror_warning);
+    let hitsWeekly = Boolean(presetInfo && presetInfo.has_weekly_warning);
+    let hitsStarlight = Boolean(presetInfo && presetInfo.has_starlight_warning);
+
+    for (const d of lastPreviewDiff) {
+      if (d.key === 'hard_mirror' && String(d.to) === 'true') hitsHard = true;
+      if (d.key === 'no_weekly_bonuses' && String(d.to) === 'false') hitsWeekly = true;
+      if (String(d.key).endsWith('.use_starlight') && String(d.to) === 'true') hitsStarlight = true;
+      if (String(d.key).endsWith('.opening_bonus') && String(d.to).includes('1')) hitsStarlight = true;
+    }
+
+    if (hitsHard) warnings.push('将切入困牢模式');
+    if (hitsWeekly) warnings.push('可能消耗周常加成');
+    if (hitsStarlight) warnings.push('可能消耗星光');
+    if (params.apply_mode === 'stop_apply_start') warnings.push('将优雅停机并重启 AALC（可能中断当前这一把）');
+
+    const base = `确认应用到电脑端（hash ${lastPreviewHash}）？`;
+    if (warnings.length > 0) {
+      return { strong: true, text: `强警告：${warnings.join('、')}。${base}` };
+    }
+    return { strong: false, text: `${base}将先自动备份原文件。` };
+  }
+
+  ui.cfgPresetSelect.addEventListener('change', () => {
+    renderSelectedPresetMeta();
+    clearConfigPreview();
+  });
+  ui.cfgMirrorCountInput.addEventListener('input', () => clearConfigPreview());
+  ui.cfgApplyModeSelect.addEventListener('change', () => clearConfigPreview());
+
+  ui.cfgDryRunBtn.addEventListener('click', () => {
+    const built = buildConfigFormParams();
+    if (!built.ok) {
+      setMsg(ui.cfgMsg, built.error, 'warn');
+      return;
+    }
+    sendApplyConfig({ ...built.params, dry_run: true }, true);
+  });
+
+  ui.cfgApplyBtn.addEventListener('click', () => {
+    if (!currentAllowConfigWrite) {
+      setMsg(ui.cfgMsg, '电脑端未开启 allow_remote_config_write，禁止写入。', 'warn');
+      return;
+    }
+    const built = buildConfigFormParams();
+    if (!built.ok) {
+      setMsg(ui.cfgMsg, built.error, 'warn');
+      return;
+    }
+    if (!lastPreviewKey || lastPreviewKey !== getConfigSelectionKey() || !/^[a-f0-9]{16}$/.test(lastPreviewHash)) {
+      setMsg(ui.cfgMsg, '请先点击「预演变更」确认差异后再应用。', 'warn');
+      return;
+    }
+    if (currentConfigHash && currentConfigHash !== lastPreviewHash) {
+      clearConfigPreview(true);
+      setMsg(ui.cfgMsg, '配置快照已更新（hash 变化），请重新预演核对后再应用。', 'warn');
+      return;
+    }
+    const confirmInfo = buildConfirmMessage(built.params);
+    pendingConfigWritePayload = {
+      ...built.params,
+      dry_run: false,
+      expected_config_hash: lastPreviewHash,
+    };
+    ui.cfgConfirmText.textContent = confirmInfo.text;
+    ui.cfgConfirmBar.className = confirmInfo.strong ? 'confirm-bar' : 'confirm-bar confirm-soft';
+    ui.cfgConfirmBar.classList.remove('hidden');
+  });
+
+  ui.cfgConfirmCancelBtn.addEventListener('click', () => {
+    pendingConfigWritePayload = null;
+    ui.cfgConfirmBar.classList.add('hidden');
+  });
+
+  ui.cfgConfirmOkBtn.addEventListener('click', () => {
+    if (!pendingConfigWritePayload) return;
+    sendApplyConfig(pendingConfigWritePayload, false);
+  });
 
   ui.loadShotBtn.addEventListener('click', loadScreenshot);
   ui.clearShotBtn.addEventListener('click', () => {

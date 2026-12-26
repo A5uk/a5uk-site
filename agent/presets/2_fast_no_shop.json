@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "id": "2_fast_no_shop",
+  "name": "普牢极速 + 全跳过商店",
+  "description": "在普牢极速（15 把）基础上跳过 1-5 层全部商店并禁止购买，省去进店/买东西/刷新耗时。",
+  "has_weekly_warning": false,
+  "config_top": {
+    "use_post_message": false,
+    "hard_mirror": false,
+    "no_weekly_bonuses": true,
+    "set_mirror_count": 15,
+    "floor_3_exit": false,
+    "mirror_keyboard_navigation": true
+  },
+  "config_team": {
+    "avoid_skill_3": false,
+    "do_not_buy": true,
+    "do_not_fuse": true,
+    "do_not_sell": true,
+    "do_not_heal": true,
+    "use_starlight": false,
+    "ignore_shop": [1, 1, 1, 1, 1],
+    "opening_bonus": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  },
+  "theme_pack_weights": {
+    "bones": -5,
+    "骨断": -5,
+    "Hatred": -5,
+    "绝望": -5,
+    "chick": 4,
+    "地狱鸡": 4
+  }
+}
