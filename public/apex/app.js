@@ -1,6 +1,7 @@
 /* =====================================================================
    APEX HUB — 页面雏形交互脚本（零外部依赖）
-   注：轮换优先读本站 /apex/api/rotation 实时数据，失败回退内置数据并自动重试；战绩、武器数值、POI 均为示例数据。
+   注：轮换 / 商店 / 猎杀门槛 / 服务器状态 / 新闻均优先读本站 /apex/api/* 同源代理缓存；
+       新闻失败依次回退 ./news.json 与内置示例；战绩、武器数值、POI 均为示例数据。
    ===================================================================== */
 
 (function () {
@@ -818,6 +819,21 @@
     empty.hidden = sorted.length > 0;
   }
 
+  async function fetchJsonWithTimeout(url, timeoutMs = 8000, cacheMode = "no-store") {
+    const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const timeoutId = ctrl ? window.setTimeout(() => ctrl.abort(), timeoutMs) : null;
+    try {
+      const res = await fetch(url, {
+        cache: cacheMode,
+        signal: ctrl ? ctrl.signal : undefined
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return await res.json();
+    } finally {
+      if (timeoutId) window.clearTimeout(timeoutId);
+    }
+  }
+
   async function loadNewsData() {
     if (window.location.protocol === "file:") {
       newsData = SAMPLE_NEWS_DATA;
@@ -827,22 +843,462 @@
     }
 
     try {
-      const res = await fetch("./news.json", { cache: "no-cache" });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const json = await res.json();
+      const json = await fetchJsonWithTimeout("./api/news", 8000, "no-cache");
       if (!json || !Array.isArray(json.items) || json.items.length === 0) {
-        throw new Error("Invalid news.json payload");
+        throw new Error("Invalid /api/news payload");
       }
       newsData = json;
-      newsSourceState = "数据源：./news.json";
+      newsSourceState = json.stale
+        ? "数据源：./api/news（旧缓存回退）"
+        : "数据源：./api/news（Steam 实时 · 缓存 6h）";
     } catch {
-      newsData = SAMPLE_NEWS_DATA;
-      newsSourceState = "数据源：内嵌示例回退（news.json 读取失败）";
+      try {
+        const json = await fetchJsonWithTimeout("./news.json", 6000, "no-cache");
+        if (!json || !Array.isArray(json.items) || json.items.length === 0) {
+          throw new Error("Invalid news.json payload");
+        }
+        newsData = json;
+        newsSourceState = "数据源：./news.json（静态回退）";
+      } catch {
+        newsData = SAMPLE_NEWS_DATA;
+        newsSourceState = "数据源：内嵌示例回退（接口与静态文件均不可用）";
+      }
     }
 
     renderNewsHeaderState();
     renderNewsChips();
     renderNewsCards();
+  }
+
+  /* =====================================================================
+     第一批免 Key 接入：服务器状态灯 / 猎杀门槛卡 / 轮换商店
+     全部通过 createElement + textContent 渲染，严禁拼接远端 HTML 与外部图片 URL。
+     ===================================================================== */
+  const SHOP_RARITY_KEYS = new Set(["heirloom", "mythic", "legendary", "epic", "rare", "common", "unknown"]);
+  const PRED_PLAT_KEYS = new Set(["PC", "PS4", "X1", "SWITCH"]);
+  const SERVER_LEVEL_KEYS = new Set(["up", "warn", "down", "unknown"]);
+  const SERVER_LEVEL_TEXT = {
+    up: "正常",
+    warn: "波动",
+    down: "故障",
+    unknown: "未知"
+  };
+
+  let shopData = null;
+  let shopSelectedSection = "all";
+  let shopTimerInterval = 0;
+  let serverRefreshInterval = 0;
+
+  function formatInt(val) {
+    return typeof val === "number" && Number.isFinite(val)
+      ? Math.trunc(val).toLocaleString("en-US")
+      : "—";
+  }
+
+  function formatShopRemaining(isoStr, untilLabel) {
+    if (!isoStr) return untilLabel || "常驻 / 未注明";
+    const endMs = Date.parse(isoStr);
+    if (!Number.isFinite(endMs)) return untilLabel || "常驻 / 未注明";
+    const diffSec = Math.floor((endMs - Date.now()) / 1000);
+    if (diffSec <= 0) return "即将轮换";
+    const days = Math.floor(diffSec / 86400);
+    const hours = Math.floor((diffSec % 86400) / 3600);
+    const mins = Math.floor((diffSec % 3600) / 60);
+    if (days >= 1) return `剩余 ${days} 天 ${hours} 小时`;
+    if (hours >= 1) return `剩余 ${hours} 小时 ${mins} 分钟`;
+    return `剩余 ${Math.max(1, mins)} 分钟`;
+  }
+
+  function setServerUnknownState(message) {
+    const lamp = $("#server-status-lamp");
+    const label = $("#server-status-label");
+    const meta = $("#server-status-meta");
+    const list = $("#server-status-list");
+    if (lamp) lamp.dataset.level = "unknown";
+    if (label) label.textContent = "Asia 服务器：未知";
+    if (meta) meta.textContent = message || "暂时无法获取服务器状态。";
+    if (list) list.replaceChildren();
+  }
+
+  function renderServersData(json) {
+    const lamp = $("#server-status-lamp");
+    const label = $("#server-status-label");
+    const meta = $("#server-status-meta");
+    const list = $("#server-status-list");
+    const popAttr = $("#server-status-pop-attr");
+    if (!lamp || !label || !meta || !list) return;
+
+    const asia = json && json.asia && typeof json.asia === "object" ? json.asia : null;
+    const overall = json && json.overall && typeof json.overall === "object" ? json.overall : null;
+    const asiaServices = asia && Array.isArray(asia.services) ? asia.services : [];
+    const useAsia = asiaServices.length > 0;
+    const rawLevel = useAsia ? asia.level : (overall ? overall.level : "unknown");
+    const level = SERVER_LEVEL_KEYS.has(rawLevel) ? rawLevel : "unknown";
+    const levelZh = SERVER_LEVEL_TEXT[level];
+    const staleSuffix = json && json.stale ? "（缓存）" : "";
+
+    lamp.dataset.level = level;
+    label.textContent = useAsia
+      ? `Asia 服务器：${levelZh}${staleSuffix}`
+      : `全区服务器：${levelZh}${staleSuffix}`;
+
+    const updatedPart = json && json.fetchedAtBangkok ? `更新于 ${json.fetchedAtBangkok.slice(11, 16)}（曼谷）` : "";
+    const alertText = json && json.alert && json.alert.text ? String(json.alert.text) : "";
+    meta.textContent = [updatedPart, alertText].filter(Boolean).join(" · ") || "状态数据已更新。";
+
+    if (popAttr && json && json.attribution && json.attribution.url) {
+      popAttr.href = safeExternalUrl(json.attribution.url);
+    }
+
+    list.replaceChildren();
+    const rows = useAsia ? asiaServices : (Array.isArray(json.services) ? json.services : []);
+    rows.forEach((svc) => {
+      if (!svc || typeof svc !== "object") return;
+      const sLevel = SERVER_LEVEL_KEYS.has(svc.level) ? svc.level : "unknown";
+      const li = el("li", "srv-service-item");
+      const nameSpan = el("span", "srv-service-name", svc.serviceZh || svc.nameZh || svc.service || svc.name || "服务");
+      const rightWrap = el("span", "srv-service-state");
+      rightWrap.dataset.level = sLevel;
+      const dot = el("span", "srv-dot-sm");
+      dot.setAttribute("aria-hidden", "true");
+      const stateText = svc.responseTime
+        ? `${SERVER_LEVEL_TEXT[sLevel]} · ${svc.responseTime}`
+        : SERVER_LEVEL_TEXT[sLevel];
+      rightWrap.append(dot, el("span", "mono-label", stateText));
+      li.append(nameSpan, rightWrap);
+      list.appendChild(li);
+    });
+  }
+
+  async function loadServersData() {
+    if (window.location.protocol === "file:") {
+      setServerUnknownState("本地 file:// 模式不读取实时服务器状态。");
+      return;
+    }
+    try {
+      const json = await fetchJsonWithTimeout("./api/servers", 8000, "no-store");
+      if (!json || json.ok !== true || (!json.asia && !json.overall)) {
+        throw new Error("Invalid servers payload");
+      }
+      renderServersData(json);
+    } catch {
+      setServerUnknownState("暂时无法获取服务器状态（不影响其他内容浏览）。");
+    }
+  }
+
+  function initServers() {
+    loadServersData();
+    if (!serverRefreshInterval) {
+      serverRefreshInterval = window.setInterval(() => {
+        if (!document.hidden) loadServersData();
+      }, 300_000);
+    }
+  }
+
+  function renderPredatorData(json) {
+    const card = $("#predator-card");
+    const grid = $("#predator-grid");
+    const splitEl = $("#predator-split");
+    const updatedEl = $("#predator-updated");
+    const attrEl = $("#predator-attribution");
+    if (!card || !grid) return;
+
+    const platforms = json && Array.isArray(json.platforms) ? json.platforms : [];
+    if (platforms.length === 0) {
+      card.hidden = true;
+      return;
+    }
+
+    if (splitEl) {
+      if (json.split) {
+        splitEl.textContent = json.split;
+        splitEl.hidden = false;
+      } else {
+        splitEl.hidden = true;
+      }
+    }
+    if (updatedEl) {
+      const parts = [];
+      if (json.updatedLabel) parts.push(json.updatedLabel);
+      if (json.stale) parts.push("缓存");
+      updatedEl.textContent = parts.join(" · ");
+    }
+    if (attrEl && json.attribution && json.attribution.url) {
+      attrEl.href = safeExternalUrl(json.attribution.url);
+    }
+
+    grid.replaceChildren();
+    let renderedCount = 0;
+    platforms.forEach((p) => {
+      if (!p || typeof p !== "object" || !Number.isFinite(p.rp)) return;
+      const platKey = PRED_PLAT_KEYS.has(p.key) ? p.key : "OTHER";
+      const tile = el("article", "pred-plat-card");
+      tile.dataset.platform = platKey;
+
+      const platHead = el("div", "pred-plat-head");
+      const platBar = el("span", "pred-plat-dot");
+      platBar.setAttribute("aria-hidden", "true");
+      platHead.append(platBar, el("span", "pred-plat-name", p.label || p.key || "Platform"));
+
+      const rpWrap = el("div", "pred-rp-row");
+      rpWrap.append(
+        el("strong", "pred-rp mono-label", formatInt(p.rp)),
+        el("span", "pred-rp-unit mono-label", "RP")
+      );
+
+      const deltaDir = p.deltaDir === "up" || p.deltaDir === "down" || p.deltaDir === "eq" ? p.deltaDir : "unknown";
+      const deltaLabel = p.deltaText
+        || (Number.isFinite(p.delta24h)
+          ? (p.delta24h === 0 ? "24h 无变化" : `24h ${p.delta24h > 0 ? "+" : ""}${formatInt(p.delta24h)} RP`)
+          : "24h 变化未知");
+      const deltaEl = el("span", "pred-delta mono-label", deltaLabel);
+      deltaEl.dataset.delta = deltaDir;
+
+      const rows = el("dl", "pred-rows");
+      if (Number.isFinite(p.mastersAndPreds)) {
+        const dt = el("dt", "", "大师及猎杀*");
+        const dd = el("dd", "mono-label", formatInt(p.mastersAndPreds));
+        rows.append(dt, dd);
+      }
+      if (Number.isFinite(p.sevenDaysAgoRp)) {
+        const dt = el("dt", "", "7 天前门槛");
+        const dd = el("dd", "mono-label", `${formatInt(p.sevenDaysAgoRp)} RP`);
+        rows.append(dt, dd);
+      }
+
+      tile.append(platHead, rpWrap, deltaEl);
+      if (rows.childNodes.length > 0) tile.appendChild(rows);
+      grid.appendChild(tile);
+      renderedCount += 1;
+    });
+
+    card.hidden = renderedCount === 0;
+  }
+
+  async function loadPredatorData() {
+    const card = $("#predator-card");
+    if (!card) return;
+    if (window.location.protocol === "file:") {
+      card.hidden = true;
+      return;
+    }
+    try {
+      const json = await fetchJsonWithTimeout("./api/predator", 8000, "no-store");
+      if (!json || json.ok !== true || !Array.isArray(json.platforms) || json.platforms.length === 0) {
+        card.hidden = true;
+        return;
+      }
+      renderPredatorData(json);
+    } catch {
+      card.hidden = true;
+    }
+  }
+
+  function initPredator() {
+    loadPredatorData();
+  }
+
+  function renderShopChips() {
+    const wrap = $("#shop-filter-chips");
+    if (!wrap) return;
+    wrap.replaceChildren();
+    if (!shopData || !Array.isArray(shopData.sections) || shopData.sections.length === 0) return;
+
+    const totalItems = shopData.sections.reduce(
+      (sum, sec) => sum + (Array.isArray(sec.items) ? sec.items.length : 0),
+      0
+    );
+    const entries = [{ key: "all", label: "全部", count: totalItems }];
+    shopData.sections.forEach((sec, idx) => {
+      entries.push({
+        key: String(idx),
+        label: sec.title || `分区 ${idx + 1}`,
+        count: Array.isArray(sec.items) ? sec.items.length : 0
+      });
+    });
+
+    entries.forEach((entry) => {
+      const btn = el("button", `chip${shopSelectedSection === entry.key ? " is-active" : ""}`);
+      btn.type = "button";
+      btn.dataset.shopSection = entry.key;
+      btn.setAttribute("aria-pressed", String(shopSelectedSection === entry.key));
+      btn.append(
+        el("span", "", entry.label),
+        el("span", "mono-label muted", `(${entry.count})`)
+      );
+      btn.addEventListener("click", () => {
+        shopSelectedSection = entry.key;
+        renderShopChips();
+        renderShopSections();
+      });
+      wrap.appendChild(btn);
+    });
+  }
+
+  function formatShopPrice(price) {
+    if (!price || typeof price !== "object") return { main: "价格未注明", regular: null };
+    if (price.label) return { main: String(price.label), regular: null };
+    if (typeof price.amount === "number" && Number.isFinite(price.amount)) {
+      if (price.amount === 0) return { main: "免费", regular: null };
+      const currency = price.currency || "Apex Coins";
+      const main = `${formatInt(price.amount)} ${currency}`;
+      const regular = typeof price.regular === "number" && Number.isFinite(price.regular) && price.regular > price.amount
+        ? formatInt(price.regular)
+        : null;
+      return { main, regular };
+    }
+    return { main: "价格未注明", regular: null };
+  }
+
+  function renderShopSections() {
+    const container = $("#shop-sections");
+    const empty = $("#shop-empty");
+    const emptyText = $("#shop-empty-text");
+    const countEl = $("#shop-count");
+    if (!container || !empty || !countEl) return;
+
+    container.replaceChildren();
+    if (!shopData || !Array.isArray(shopData.sections) || shopData.sections.length === 0) {
+      countEl.textContent = "";
+      if (emptyText) emptyText.textContent = "商店数据暂不可用，请稍后刷新查看。";
+      empty.hidden = false;
+      return;
+    }
+
+    const visibleSections = shopSelectedSection === "all"
+      ? shopData.sections
+      : shopData.sections.filter((_, idx) => String(idx) === shopSelectedSection);
+
+    let shownCount = 0;
+    visibleSections.forEach((sec) => {
+      const items = Array.isArray(sec.items) ? sec.items : [];
+      if (items.length === 0) return;
+
+      const group = el("div", "shop-group");
+      const head = el("div", "shop-group-head");
+      const titleWrap = el("div", "shop-group-title-wrap");
+      titleWrap.append(
+        el("h3", "shop-group-title", sec.title || "Featured"),
+        el("span", "shop-group-count mono-label", `${items.length} 件`)
+      );
+      if (sec.upcoming) titleWrap.appendChild(el("span", "shop-badge is-upcoming mono-label", "即将上架"));
+      const secEndsLabel = sec.endsAt ? formatShopRemaining(sec.endsAt, null) : "周期未注明";
+      const secTimer = el("span", "shop-group-timer mono-label", secEndsLabel);
+      if (sec.endsAt) secTimer.dataset.endsAt = sec.endsAt;
+      head.append(titleWrap, secTimer);
+
+      const grid = el("div", "shop-grid");
+      items.forEach((item) => {
+        if (!item || typeof item !== "object" || !item.name) return;
+        const rarityObj = item.rarity && typeof item.rarity === "object" ? item.rarity : {};
+        const rarityKey = SHOP_RARITY_KEYS.has(rarityObj.key) ? rarityObj.key : "unknown";
+        const card = el("article", "shop-item");
+        card.dataset.rarity = rarityKey;
+
+        const topRow = el("div", "shop-item-top");
+        const rarityLabel = rarityObj.name || "未标注稀有度";
+        topRow.appendChild(el("span", "shop-item-rarity mono-label", rarityLabel));
+
+        const tagsWrap = el("div", "shop-item-tags");
+        if (item.badge) tagsWrap.appendChild(el("span", "shop-badge mono-label", item.badge));
+        if (item.isBundle) tagsWrap.appendChild(el("span", "shop-badge mono-label", "同捆包"));
+        if (item.soldOut) tagsWrap.appendChild(el("span", "shop-badge is-soldout mono-label", "已售罄"));
+        if (tagsWrap.childNodes.length > 0) topRow.appendChild(tagsWrap);
+
+        const nameEl = el("h4", "shop-item-name", item.name);
+        const typeText = item.typeZh || item.type || "商店物品";
+        const typeEl = el("p", "shop-item-type", typeText);
+
+        const foot = el("div", "shop-item-foot");
+        const priceInfo = formatShopPrice(item.price);
+        const priceWrap = el("div", "shop-item-price-wrap");
+        priceWrap.appendChild(el("strong", "shop-item-price mono-label", priceInfo.main));
+        if (priceInfo.regular) {
+          priceWrap.appendChild(el("span", "shop-item-regular mono-label", priceInfo.regular));
+        }
+
+        const avail = item.availability && typeof item.availability === "object" ? item.availability : {};
+        const untilIso = avail.until || sec.endsAt || null;
+        const timerEl = el("span", "shop-item-timer mono-label", formatShopRemaining(untilIso, avail.untilLabel));
+        if (untilIso) timerEl.dataset.endsAt = untilIso;
+        if (avail.untilLabel) timerEl.dataset.untilLabel = avail.untilLabel;
+
+        foot.append(priceWrap, timerEl);
+        card.append(topRow, nameEl, typeEl, foot);
+        grid.appendChild(card);
+        shownCount += 1;
+      });
+
+      if (grid.childNodes.length > 0) {
+        group.append(head, grid);
+        container.appendChild(group);
+      }
+    });
+
+    const totalAll = shopData.sections.reduce((s, sec) => s + (Array.isArray(sec.items) ? sec.items.length : 0), 0);
+    countEl.textContent = `显示 ${shownCount} / ${totalAll} 件商品 · 纯文字展示（无外链图）`;
+    empty.hidden = shownCount > 0;
+  }
+
+  function tickShopTimers() {
+    $$("#shop-sections [data-ends-at]").forEach((node) => {
+      node.textContent = formatShopRemaining(node.dataset.endsAt, node.dataset.untilLabel || null);
+    });
+  }
+
+  async function loadShopData() {
+    const badge = $("#shop-source-badge");
+    const stateEl = $("#shop-data-state");
+    const attrEl = $("#shop-attribution");
+    const empty = $("#shop-empty");
+    const emptyText = $("#shop-empty-text");
+
+    if (window.location.protocol === "file:") {
+      if (badge) badge.textContent = "商店暂不可用（file:// 模式）";
+      if (stateEl) stateEl.textContent = "数据源：需通过服务端访问";
+      if (emptyText) emptyText.textContent = "本地 file:// 模式无法访问 /apex/api/shop 代理接口。";
+      if (empty) empty.hidden = false;
+      return;
+    }
+
+    try {
+      const json = await fetchJsonWithTimeout("./api/shop", 10_000, "no-store");
+      if (!json || json.ok !== true || !Array.isArray(json.sections) || json.sections.length === 0) {
+        throw new Error("Invalid shop payload");
+      }
+      shopData = json;
+      if (attrEl && json.attribution && json.attribution.url) {
+        attrEl.href = safeExternalUrl(json.attribution.url);
+      }
+      const dateLabel = json.shopDate || (json.updatedAt ? json.updatedAt.slice(0, 10) : "");
+      if (badge) {
+        badge.textContent = dateLabel
+          ? `实时商店 · ${dateLabel}${json.stale ? "（缓存）" : ""}`
+          : `实时商店${json.stale ? "（缓存）" : ""}`;
+      }
+      if (stateEl) {
+        stateEl.textContent = json.stale
+          ? "数据源：./api/shop（旧缓存回退）"
+          : "数据源：./api/shop（itemshop.gg · 缓存 1h）";
+      }
+      renderShopChips();
+      renderShopSections();
+      if (!shopTimerInterval) {
+        shopTimerInterval = window.setInterval(() => {
+          if (!document.hidden) tickShopTimers();
+        }, 60_000);
+      }
+    } catch {
+      shopData = null;
+      if (badge) badge.textContent = "商店数据暂不可用";
+      if (stateEl) stateEl.textContent = "数据源：./api/shop 暂不可用";
+      renderShopChips();
+      renderShopSections();
+    }
+  }
+
+  function initShop() {
+    loadShopData();
   }
 
   function initNews() {
@@ -1837,7 +2293,10 @@
 
   /* ---------- 启动 ---------- */
   initNews();
+  initShop();
   initRotation();
+  initServers();
+  initPredator();
   initStats();
   initCatalog();
   initTools();

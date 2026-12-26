@@ -431,6 +431,10 @@ const limiters = {
   shotPost: new SlidingWindowLimiter(10, 60_000, 0),
   shotGet: new SlidingWindowLimiter(20, 60_000, 0),
   rotationGet: new SlidingWindowLimiter(30, 60_000, 0),
+  shopGet: new SlidingWindowLimiter(30, 60_000, 0),
+  predatorGet: new SlidingWindowLimiter(30, 60_000, 0),
+  serversGet: new SlidingWindowLimiter(30, 60_000, 0),
+  newsGet: new SlidingWindowLimiter(30, 60_000, 0),
 };
 
 const cleanupTimer = setInterval(() => {
@@ -1166,6 +1170,693 @@ async function getRotationCached() {
   return rotationCache.inflight;
 }
 
+// ---------- Apex 第一批免 Key 数据代理缓存（shop / predator / servers / news） ----------
+// 全部同源代理 + 纯内存缓存 + 单飞合并 + 失败退避返 stale/503，零外部依赖，不下发外部图片 URL。
+
+const BATCH1_ENDPOINTS = {
+  shop: 'https://itemshop.gg/api/v1/shop/apex-legends',
+  predator: 'https://apexlegendsstatus.com/points-for-predator',
+  servers: 'https://apexlegendsstatus.com/',
+  steamNews: 'https://api.steampowered.com/ISteamNews/GetNewsForApp/v2/?appid=1172470&count=20&maxlength=400&feeds=steam_community_announcements&format=json',
+};
+
+const HOUR_MS = 3_600_000;
+const FIVE_MIN_MS = 300_000;
+const SIX_HOURS_MS = 6 * HOUR_MS;
+const BATCH1_BACKOFF_MS = 60_000;
+
+// 沿用前端现有繁中传奇译名；未映射项保留英文，不硬译。
+const LEGEND_ZH_MAP = {
+  alter: '變幻',
+  bangalore: '邦加羅爾',
+  revenant: '亡靈',
+  wraith: '惡靈',
+  pathfinder: '探路者',
+  bloodhound: '尋血犬',
+  valkyrie: '瓦爾基里',
+  wattson: '華森',
+  lifeline: '生命線',
+};
+
+function createUpstreamCache({ name, ttlMs, backoffMs = BATCH1_BACKOFF_MS, fetcher }) {
+  const cache = { data: null, fetchedAtMs: 0, expiresAtMs: 0, backoffUntilMs: 0, inflight: null };
+  return async function getCached() {
+    const nowMs = Date.now();
+    if (cache.data && nowMs < cache.expiresAtMs) {
+      return { ...cache.data, stale: false, cached: true };
+    }
+    if (nowMs < cache.backoffUntilMs) {
+      return cache.data ? { ...cache.data, stale: true, cached: true } : null;
+    }
+    if (!cache.inflight) {
+      cache.inflight = (async () => {
+        try {
+          const payload = await fetcher(Date.now());
+          const fetchedMs = Date.now();
+          cache.data = payload;
+          cache.fetchedAtMs = fetchedMs;
+          cache.expiresAtMs = fetchedMs + ttlMs;
+          cache.backoffUntilMs = 0;
+          logEvent('INFO', `APEX_${name}_FETCHED`, 'ok=true');
+          return { ...payload, stale: false, cached: false };
+        } catch (err) {
+          cache.backoffUntilMs = Date.now() + backoffMs;
+          const msg = err && err.message ? String(err.message).slice(0, 200) : 'unknown';
+          logEvent('WARN', `APEX_${name}_FETCH_FAILED`, msg);
+          return cache.data ? { ...cache.data, stale: true, cached: true } : null;
+        } finally {
+          cache.inflight = null;
+        }
+      })();
+    }
+    return cache.inflight;
+  };
+}
+
+function safeIsoString(raw) {
+  if (typeof raw !== 'string' || !raw.trim()) return null;
+  const ms = Date.parse(raw.trim());
+  if (!Number.isFinite(ms)) return null;
+  return new Date(ms).toISOString();
+}
+
+function parseIntLoose(raw) {
+  if (typeof raw === 'number' && Number.isFinite(raw)) return Math.trunc(raw);
+  const cleaned = String(raw || '').replace(/,/g, '').match(/-?\d+/);
+  if (!cleaned) return null;
+  const n = Number.parseInt(cleaned[0], 10);
+  return Number.isSafeInteger(n) ? n : null;
+}
+
+function safeHexColor(raw) {
+  if (typeof raw !== 'string') return null;
+  const s = raw.trim();
+  return /^#[0-9a-f]{6}$/i.test(s) ? s.toLowerCase() : null;
+}
+
+function normalizeRarityKey(rawName) {
+  const k = String(rawName || '').trim().toLowerCase();
+  if (k === 'heirloom') return 'heirloom';
+  if (k === 'mythic') return 'mythic';
+  if (k === 'legendary') return 'legendary';
+  if (k === 'epic') return 'epic';
+  if (k === 'rare') return 'rare';
+  if (k === 'common') return 'common';
+  return 'unknown';
+}
+
+function mapShopTypeZh(rawType) {
+  const t = rotationCleanText(rawType);
+  if (!t) return null;
+  const skinMatch = t.match(/^(.+?)\s+Skin$/i);
+  if (skinMatch) {
+    const subj = skinMatch[1].trim();
+    const mapped = LEGEND_ZH_MAP[subj.toLowerCase()];
+    return mapped ? `${mapped} 造型` : `${subj} 造型`;
+  }
+  return t;
+}
+
+function parseShopPayload(json, nowMs) {
+  const root = json && isPlainObject(json.data) ? json.data : (isPlainObject(json) ? json : null);
+  if (!root || !Array.isArray(root.sections)) {
+    throw new Error('itemshop.gg payload missing data.sections');
+  }
+  const sections = [];
+  let itemCount = 0;
+
+  for (const rawSec of root.sections) {
+    if (!isPlainObject(rawSec) || !Array.isArray(rawSec.items)) continue;
+    const secTitle = sanitizeText(rotationCleanText(rawSec.title || 'Featured'), 120) || 'Featured';
+    const secEndsAt = safeIsoString(rawSec.endsAt);
+    const items = [];
+
+    for (const rawItem of rawSec.items) {
+      if (!isPlainObject(rawItem)) continue;
+      const name = sanitizeText(rotationCleanText(rawItem.name || ''), 140);
+      if (!name) continue;
+      const rawType = rawItem.type ? sanitizeText(rotationCleanText(rawItem.type), 80) : null;
+      const rawRarity = isPlainObject(rawItem.rarity) ? rawItem.rarity : null;
+      const rarityName = rawRarity && rawRarity.name ? sanitizeText(rotationCleanText(rawRarity.name), 32) : null;
+      const rarityKey = normalizeRarityKey(rarityName);
+      const rarityColor = rawRarity ? safeHexColor(rawRarity.color) : null;
+
+      const rawPrice = isPlainObject(rawItem.price) ? rawItem.price : null;
+      const amount = rawPrice && typeof rawPrice.amount === 'number' && Number.isFinite(rawPrice.amount) && rawPrice.amount >= 0
+        ? Math.trunc(rawPrice.amount)
+        : null;
+      const regular = rawPrice && typeof rawPrice.regular === 'number' && Number.isFinite(rawPrice.regular) && rawPrice.regular >= 0
+        ? Math.trunc(rawPrice.regular)
+        : null;
+      const currency = rawPrice && rawPrice.currency ? sanitizeText(rotationCleanText(rawPrice.currency), 40) : null;
+      const priceLabel = rawPrice && rawPrice.label ? sanitizeText(rotationCleanText(rawPrice.label), 40) : null;
+
+      const rawAvail = isPlainObject(rawItem.availability) ? rawItem.availability : null;
+      const availFrom = rawAvail ? safeIsoString(rawAvail.from) : null;
+      const availUntil = (rawAvail ? safeIsoString(rawAvail.until) : null) || secEndsAt;
+      const untilLabel = rawAvail && rawAvail.untilLabel ? sanitizeText(rotationCleanText(rawAvail.untilLabel), 64) : null;
+
+      const badge = typeof rawItem.badge === 'string' && rawItem.badge.trim()
+        ? sanitizeText(rotationCleanText(rawItem.badge), 32)
+        : null;
+
+      items.push({
+        id: sanitizeText(String(rawItem.id || rawItem.itemKey || name), 160),
+        name,
+        type: rawType || null,
+        typeZh: rawType ? mapShopTypeZh(rawType) : null,
+        rarity: {
+          name: rarityName,
+          key: rarityKey,
+          color: rarityColor,
+        },
+        price: {
+          amount,
+          currency,
+          label: priceLabel,
+          regular,
+        },
+        availability: {
+          from: availFrom,
+          until: availUntil,
+          untilLabel,
+        },
+        badge,
+        soldOut: Boolean(rawItem.soldOut),
+        isBundle: Boolean(rawItem.bundle),
+      });
+      itemCount += 1;
+    }
+
+    if (items.length > 0) {
+      sections.push({
+        title: secTitle,
+        upcoming: Boolean(rawSec.upcoming),
+        endsAt: secEndsAt,
+        items,
+      });
+    }
+  }
+
+  if (sections.length === 0 || itemCount === 0) {
+    throw new Error('itemshop.gg parsed zero shop items');
+  }
+
+  const nowSec = Math.floor(nowMs / 1000);
+  const rawMeta = isPlainObject(json && json.meta) ? json.meta : null;
+  const rawAttr = rawMeta && isPlainObject(rawMeta.attribution) ? rawMeta.attribution : null;
+  const attrUrl = rawAttr && typeof rawAttr.url === 'string' && isSafeHttpUrl(rawAttr.url)
+    ? rawAttr.url
+    : 'https://itemshop.gg/apex-legends';
+
+  return {
+    ok: true,
+    schemaVersion: 1,
+    fetchedAt: new Date(nowMs).toISOString(),
+    fetchedAtBangkok: `${rotationFormatBangkok(nowSec)} +07:00`,
+    shopDate: typeof root.shopDate === 'string' ? sanitizeText(root.shopDate, 32) : null,
+    updatedAt: safeIsoString(root.updatedAt),
+    expiresAt: safeIsoString(root.expiresAt),
+    upstreamStale: Boolean(root.stale),
+    itemCount,
+    sourceUrl: BATCH1_ENDPOINTS.shop,
+    attribution: {
+      text: rawAttr && typeof rawAttr.text === 'string' ? sanitizeText(rawAttr.text, 64) : 'Data from itemshop.gg',
+      url: attrUrl,
+    },
+    sections,
+  };
+}
+
+function parsePredatorHtml(html, nowMs) {
+  const splitMatch = html.match(/<option[^>]*selected[^>]*>([\s\S]*?)<\/option>/i);
+  const rawSplit = splitMatch ? rotationCleanText(splitMatch[1]) : '';
+  const splitClean = rawSplit.replace(/^Current split\s*\((.+)\)$/i, '$1').trim() || null;
+
+  const updatedMatch = html.match(/<span class="pfp-section__hint"[^>]*>([\s\S]*?)<\/span>/i);
+  const updatedLabel = updatedMatch ? sanitizeText(rotationCleanText(updatedMatch[1]), 80) : null;
+
+  const cardParts = html.split(/<div class="pfp-card">/i);
+  if (cardParts.length < 2) {
+    throw new Error('ALS predator HTML changed: no pfp-card blocks');
+  }
+
+  const PLAT_LABELS = { PC: 'PC', PS4: 'PlayStation', X1: 'Xbox', SWITCH: 'Switch' };
+  const platforms = [];
+
+  for (let i = 1; i < cardParts.length; i++) {
+    const rawBlock = cardParts[i];
+    const cutoff = rawBlock.search(/<\/div>\s*<\/div>\s*<\/div>|<div class="pfp-section">/i);
+    const block = cutoff >= 0 ? rawBlock.slice(0, cutoff + 20) : rawBlock.slice(0, 1500);
+
+    const keyMatch = block.match(/pfp-pi--(PC|PS4|X1|SWITCH)\b/i);
+    const platNameMatch = block.match(/<div class="pfp-card__plat"[^>]*>([\s\S]*?)<\/div>/i);
+    const key = keyMatch ? keyMatch[1].toUpperCase() : '';
+    const platLabel = (key && PLAT_LABELS[key]) || (platNameMatch ? rotationCleanText(platNameMatch[1]) : '');
+    if (!platLabel) continue;
+
+    const valMatch = block.match(/<div class="pfp-card__val"[^>]*>([\s\S]*?)<\/div>/i);
+    const rp = valMatch ? parseIntLoose(rotationCleanText(valMatch[1])) : null;
+    if (rp === null || rp < 0) continue;
+
+    const deltaMatch = block.match(/<span class="pfp-delta\s+pfp-delta--(up|down|eq)[^"]*"[^>]*>([\s\S]*?)<\/span>/i);
+    const deltaDir = deltaMatch ? deltaMatch[1].toLowerCase() : 'unknown';
+    const deltaText = deltaMatch ? sanitizeText(rotationCleanText(deltaMatch[2]), 64) : null;
+    let delta24h = null;
+    if (deltaDir === 'eq') {
+      delta24h = 0;
+    } else if (deltaText) {
+      const mag = parseIntLoose(deltaText);
+      if (mag !== null) delta24h = deltaDir === 'down' ? -Math.abs(mag) : Math.abs(mag);
+    }
+
+    let sevenDaysAgoRp = null;
+    let mastersAndPreds = null;
+    const rowRe = /<div class="pfp-card__row"[^>]*>\s*<span>([\s\S]*?)<\/span>\s*<b>([\s\S]*?)<\/b>\s*<\/div>/gi;
+    let rm;
+    while ((rm = rowRe.exec(block)) !== null) {
+      const k = rotationCleanText(rm[1]).toLowerCase();
+      const v = parseIntLoose(rotationCleanText(rm[2]));
+      if (k.includes('7 days')) sevenDaysAgoRp = v;
+      else if (k.includes('master')) mastersAndPreds = v;
+    }
+
+    platforms.push({
+      key: key || platLabel.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12),
+      label: sanitizeText(platLabel, 32),
+      rp,
+      deltaDir,
+      delta24h,
+      deltaText,
+      sevenDaysAgoRp,
+      mastersAndPreds,
+    });
+  }
+
+  if (platforms.length === 0) {
+    throw new Error('ALS predator HTML parsed zero platform cards');
+  }
+
+  const nowSec = Math.floor(nowMs / 1000);
+  return {
+    ok: true,
+    schemaVersion: 1,
+    fetchedAt: new Date(nowMs).toISOString(),
+    fetchedAtBangkok: `${rotationFormatBangkok(nowSec)} +07:00`,
+    sourceUrl: BATCH1_ENDPOINTS.predator,
+    attribution: {
+      text: 'Data from apexlegendsstatus.com',
+      url: BATCH1_ENDPOINTS.predator,
+    },
+    split: splitClean ? sanitizeText(splitClean, 64) : null,
+    updatedLabel,
+    platforms,
+  };
+}
+
+function classifyServerLevel(stateCls, stateRaw) {
+  const c = String(stateCls || '').toLowerCase();
+  const s = String(stateRaw || '').toLowerCase();
+  const hay = `${c} ${s}`;
+  if (c === 'up' || /\b(running|operational|ok)\b/.test(s)) return 'up';
+  if (/(down|outage|offline|critical|fail|error)/.test(hay)) return 'down';
+  if (/(slow|warn|degraded|partial|issue|high|latency|unstable|maintenance)/.test(hay)) return 'warn';
+  return 'unknown';
+}
+
+function serverLevelSeverity(level) {
+  if (level === 'down') return 3;
+  if (level === 'warn') return 2;
+  if (level === 'up') return 1;
+  return 0;
+}
+
+function worstServerLevel(levels) {
+  let worst = 'unknown';
+  let bestSev = 0;
+  for (const lvl of levels) {
+    const sev = serverLevelSeverity(lvl);
+    if (sev > bestSev) {
+      bestSev = sev;
+      worst = lvl;
+    }
+  }
+  return worst;
+}
+
+const SERVER_LEVEL_LABELS_ZH = {
+  up: '正常',
+  warn: '波动',
+  down: '故障',
+  unknown: '未知',
+};
+
+function mapServerServiceZh(name) {
+  const n = String(name || '').toLowerCase();
+  if (n.includes('crossplay')) return '跨平台验证';
+  if (n.includes('lobby') || n.includes('matchmaking')) return '大厅与匹配';
+  if (n.includes('pc/desktop') || n.includes('origin login')) return 'PC 登录';
+  if (n.includes('player accounts')) return '玩家账户';
+  if (n.includes('psn') || n.includes('xbox')) return '主机网络';
+  if (n.includes('als website')) return 'ALS 站点';
+  return sanitizeText(name, 48);
+}
+
+function parseServersHtml(html, nowMs) {
+  const gridStart = html.indexOf('<div class="v2-status-grid">');
+  if (gridStart < 0) {
+    throw new Error('ALS home HTML changed: no v2-status-grid');
+  }
+  const bottomStart = html.indexOf('<div class="v2-status-bottom">', gridStart);
+  const gridHtml = bottomStart > gridStart ? html.slice(gridStart, bottomStart) : html.slice(gridStart, gridStart + 40_000);
+
+  const alertMatch = html.match(/<div class="v2-alert\s+v2-alert--([a-z0-9_-]+)[^"]*"[^>]*>([\s\S]*?)<\/div>/i);
+  const alertType = alertMatch ? alertMatch[1].toLowerCase() : null;
+  const alertText = alertMatch ? sanitizeText(rotationCleanText(alertMatch[2]), 180) : null;
+
+  const cardParts = gridHtml.split(/<div class="v2-lb-card v2-status-card\s*/i);
+  if (cardParts.length < 2) {
+    throw new Error('ALS home HTML changed: no v2-status-card blocks');
+  }
+
+  const services = [];
+  const asiaServices = [];
+  const allGameLevels = [];
+
+  for (let i = 1; i < cardParts.length; i++) {
+    const rawCard = cardParts[i];
+    const nameMatch = rawCard.match(/<span class="v2-status-card__name"[^>]*>([\s\S]*?)<\/span>/i);
+    const pillMatch = rawCard.match(/<span class="v2-status-pill\s*([^"]*)"[^>]*>([\s\S]*?)<\/span>/i);
+    const footMatch = rawCard.match(/<div class="v2-status-card__foot"[^>]*>([\s\S]*?)<\/div>/i);
+    if (!nameMatch) continue;
+
+    const serviceName = sanitizeText(rotationCleanText(nameMatch[1]), 80);
+    const isGameService = !/als website/i.test(serviceName);
+    const updated = footMatch ? sanitizeText(rotationCleanText(footMatch[1]), 48) : null;
+    const pillText = pillMatch ? sanitizeText(rotationCleanText(pillMatch[2]), 48) : null;
+
+    const rows = [];
+    const rowRe = /<div class="v2-status-row"[^>]*>([\s\S]*?)<\/div>/gi;
+    let rm;
+    while ((rm = rowRe.exec(rawCard)) !== null) {
+      const rHtml = rm[1];
+      const rNameMatch = rHtml.match(/<span class="v2-status-row__name"[^>]*>([\s\S]*?)<\/span>/i);
+      const rStateMatch = rHtml.match(/<span class="v2-status-row__state(?:\s+v2-status-row__state--([a-z0-9_-]+))?"[^>]*>([\s\S]*?)<\/span>/i);
+      const rRtMatch = rHtml.match(/<span class="v2-status-row__rt"[^>]*>([\s\S]*?)<\/span>/i);
+      if (!rNameMatch || !rStateMatch) continue;
+
+      const region = sanitizeText(rotationCleanText(rNameMatch[1]), 48);
+      const stateCls = rStateMatch[1] ? rStateMatch[1].toLowerCase() : '';
+      const stateRaw = sanitizeText(rotationCleanText(rStateMatch[2]), 32);
+      const responseTime = rRtMatch ? (sanitizeText(rotationCleanText(rRtMatch[1]), 32) || null) : null;
+      const level = classifyServerLevel(stateCls, stateRaw);
+
+      rows.push({ region, stateRaw, level, responseTime });
+      if (isGameService) {
+        allGameLevels.push(level);
+        if (/^asia$/i.test(region)) {
+          asiaServices.push({
+            service: serviceName,
+            serviceZh: mapServerServiceZh(serviceName),
+            level,
+            labelZh: SERVER_LEVEL_LABELS_ZH[level],
+            stateRaw,
+            responseTime,
+            updated,
+          });
+        }
+      }
+    }
+
+    if (rows.length > 0) {
+      services.push({
+        name: serviceName,
+        nameZh: mapServerServiceZh(serviceName),
+        isGameService,
+        level: worstServerLevel(rows.map((r) => r.level)),
+        pillText,
+        updated,
+        rowCount: rows.length,
+      });
+    }
+  }
+
+  if (services.length === 0 || allGameLevels.length === 0) {
+    throw new Error('ALS home HTML parsed zero game server rows');
+  }
+
+  const asiaLevel = asiaServices.length > 0
+    ? worstServerLevel(asiaServices.map((s) => s.level))
+    : 'unknown';
+  const overallLevel = worstServerLevel(allGameLevels);
+  const nowSec = Math.floor(nowMs / 1000);
+
+  return {
+    ok: true,
+    schemaVersion: 1,
+    fetchedAt: new Date(nowMs).toISOString(),
+    fetchedAtBangkok: `${rotationFormatBangkok(nowSec)} +07:00`,
+    sourceUrl: BATCH1_ENDPOINTS.servers,
+    attribution: {
+      text: 'Data from apexlegendsstatus.com',
+      url: BATCH1_ENDPOINTS.servers,
+    },
+    alert: alertText ? { type: alertType, text: alertText } : null,
+    overall: {
+      level: overallLevel,
+      labelZh: SERVER_LEVEL_LABELS_ZH[overallLevel],
+    },
+    asia: {
+      level: asiaLevel,
+      labelZh: SERVER_LEVEL_LABELS_ZH[asiaLevel],
+      services: asiaServices,
+    },
+    services,
+  };
+}
+
+const NEWS_CATEGORY_META = {
+  update: { label: '版本更新', weight: 18 },
+  esports: { label: '赛事电竞', weight: 16 },
+  event: { label: '活动', weight: 12 },
+  community: { label: '社区热议', weight: 10 },
+};
+
+function newsCleanText(raw) {
+  let s = String(raw || '');
+  s = s.replace(/\{STEAM_CLAN_IMAGE\}\S*/gi, ' ');
+  s = s.replace(/\[img[^\]]*\][\s\S]*?\[\/img\]/gi, ' ');
+  s = s.replace(/\[previewyoutube[^\]]*\][\s\S]*?\[\/previewyoutube\]/gi, ' ');
+  s = s.replace(/\[url=([^\]]+)\]([\s\S]*?)\[\/url\]/gi, '$2');
+  s = s.replace(/\[\*\]/g, ' · ');
+  s = s.replace(/\[\/?[a-z0-9]+(?:=[^\]]*)?\]/gi, ' ');
+  s = s.replace(/<(script|style)[^>]*>[\s\S]*?<\/\1>/gi, ' ');
+  s = s.replace(/<br\s*\/?>/gi, ' ');
+  s = s.replace(/<[^>]+>/g, ' ');
+  s = rotationDecodeEntities(s);
+  s = s.replace(/[\r\n\t]+/g, ' ');
+  s = s.replace(/\s{2,}/g, ' ').trim();
+  return s;
+}
+
+function newsTruncateSummary(text, maxLen = 120) {
+  const cleaned = newsCleanText(text);
+  if (!cleaned) return '点击原文查看详情。';
+  if (cleaned.length <= maxLen) return cleaned;
+  const slice = cleaned.slice(0, maxLen);
+  const lastBreak = Math.max(
+    slice.lastIndexOf('。'),
+    slice.lastIndexOf('！'),
+    slice.lastIndexOf('？'),
+    slice.lastIndexOf('.'),
+    slice.lastIndexOf(' '),
+    slice.lastIndexOf('，'),
+    slice.lastIndexOf(',')
+  );
+  const cut = lastBreak >= Math.floor(maxLen * 0.65) ? lastBreak : maxLen;
+  return `${slice.slice(0, cut).replace(/[，,、；;:\s]+$/u, '')}…`;
+}
+
+function newsClassifyItem(title, contents) {
+  const t = String(title || '').toLowerCase();
+  const hay = `${title} ${contents}`.toLowerCase();
+  if (/\b(algs|tournament|championship|esports?|playoffs?|pro\s+league)\b/.test(hay)) {
+    return 'esports';
+  }
+  if (/\b(anti-?cheat|enforcement|competitive\s+integrity|matchmaking\s+test|post\s+mortem)\b|\[ama\]/.test(t) && !/\bpatch\s*notes\b/.test(t)) {
+    return 'community';
+  }
+  if (/\b(patch|update|hotfix|balance|nerf|buff|bug\s*fix|maintenance|notes)\b/.test(hay)) {
+    return 'update';
+  }
+  if (/\b(event|sale|discount|bundle|collection|festival|winter\s+express|ltm)\b/.test(hay)) {
+    return 'event';
+  }
+  return 'community';
+}
+
+function newsCalcHeat(unixSec, category, feedname, nowMs) {
+  const base = 42;
+  const weight = (NEWS_CATEGORY_META[category] && NEWS_CATEGORY_META[category].weight) || 10;
+  const ageDays = Math.max(0, (nowMs - unixSec * 1000) / 86_400_000);
+  const recency = Math.round(32 * Math.exp(-ageDays / 21));
+  const officialBonus = feedname === 'steam_community_announcements' ? 5 : 0;
+  return Math.max(20, Math.min(99, base + weight + recency + officialBonus));
+}
+
+function newsNormalizeSource(item) {
+  const feedname = String(item.feedname || '').toLowerCase();
+  const feedlabel = newsCleanText(item.feedlabel || '');
+  if (feedname === 'steam_community_announcements' || feedlabel.toLowerCase().includes('steam')) {
+    return { source: 'Steam 官方', sourceType: 'official-steam' };
+  }
+  if (feedlabel.toLowerCase().includes('ea')) {
+    return { source: 'EA 官方', sourceType: 'official-ea' };
+  }
+  return {
+    source: feedlabel ? `社区站 · ${feedlabel}` : '社区站',
+    sourceType: 'community',
+  };
+}
+
+function isSafeHttpUrl(rawUrl) {
+  try {
+    const u = new URL(String(rawUrl || ''));
+    return u.protocol === 'https:' || u.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+function newsNormalizeUrlKey(rawUrl) {
+  try {
+    const u = new URL(rawUrl);
+    for (const key of [...u.searchParams.keys()]) {
+      if (/^(utm_|fbclid|gclid|snr)$/i.test(key)) u.searchParams.delete(key);
+    }
+    u.hash = '';
+    return `${u.origin}${u.pathname.replace(/\/+$/, '')}${u.search}`.toLowerCase();
+  } catch {
+    return String(rawUrl || '').trim().toLowerCase();
+  }
+}
+
+function newsNormalizeTitleKey(title) {
+  return String(title || '').toLowerCase().replace(/[^a-z0-9\u4e00-\u9fa5]+/g, '');
+}
+
+function parseSteamNewsPayload(json, nowMs) {
+  const rawItems = json && json.appnews && Array.isArray(json.appnews.newsitems) ? json.appnews.newsitems : null;
+  if (!rawItems || rawItems.length === 0) {
+    throw new Error('Steam news payload missing non-empty appnews.newsitems');
+  }
+
+  const mapped = [];
+  for (const raw of rawItems) {
+    if (!isPlainObject(raw)) continue;
+    const originalTitle = newsCleanText(raw.title || '');
+    const rawUrl = String(raw.url || '').trim();
+    const unixSec = Number(raw.date);
+    if (!originalTitle || !isSafeHttpUrl(rawUrl) || !Number.isFinite(unixSec) || unixSec <= 0) continue;
+
+    const url = new URL(rawUrl).href;
+    const contentsClean = newsCleanText(raw.contents || '');
+    const category = newsClassifyItem(originalTitle, contentsClean);
+    const { source, sourceType } = newsNormalizeSource(raw);
+    const feedname = String(raw.feedname || '').toLowerCase();
+    const heat = newsCalcHeat(unixSec, category, feedname, nowMs);
+    const date = new Date(unixSec * 1000).toISOString().slice(0, 10);
+    const gid = String(raw.gid || '').replace(/[^a-z0-9_-]/gi, '') || date;
+    const id = `steam-${gid}-${newsNormalizeTitleKey(originalTitle).slice(0, 24)}`;
+
+    mapped.push({
+      id,
+      date,
+      category,
+      categoryLabel: NEWS_CATEGORY_META[category].label,
+      title: originalTitle,
+      originalTitle,
+      source,
+      sourceType,
+      summary: newsTruncateSummary(contentsClean, 120),
+      heat,
+      url,
+      _ts: unixSec,
+    });
+  }
+
+  mapped.sort((a, b) => b.heat - a.heat || b._ts - a._ts);
+  const seenUrls = new Set();
+  const seenTitles = new Set();
+  const items = [];
+
+  for (const item of mapped) {
+    const urlKey = newsNormalizeUrlKey(item.url);
+    const titleKey = newsNormalizeTitleKey(item.originalTitle);
+    const isHubUrl = /store\.steampowered\.com\/news\/app\/1172470$/i.test(urlKey);
+    if ((!isHubUrl && seenUrls.has(urlKey)) || (titleKey && seenTitles.has(titleKey))) continue;
+    if (!isHubUrl) seenUrls.add(urlKey);
+    if (titleKey) seenTitles.add(titleKey);
+    const { _ts, ...pubItem } = item;
+    items.push(pubItem);
+  }
+
+  if (items.length === 0) {
+    throw new Error('Steam news produced zero valid items after sanitization');
+  }
+
+  const capturedAt = new Date(nowMs).toISOString().slice(0, 10);
+  return {
+    ok: true,
+    schemaVersion: 1,
+    isSample: false,
+    capturedAt,
+    updatedAt: new Date(nowMs).toISOString(),
+    sourceNote: `Steam 官方公告 · 更新于 ${capturedAt}`,
+    attribution: {
+      text: 'Steam ISteamNews API',
+      url: 'https://store.steampowered.com/news/app/1172470',
+    },
+    items,
+  };
+}
+
+const getShopCached = createUpstreamCache({
+  name: 'SHOP',
+  ttlMs: HOUR_MS,
+  fetcher: async (nowMs) => {
+    const json = await rotationFetchJson(BATCH1_ENDPOINTS.shop);
+    return parseShopPayload(json, nowMs);
+  },
+});
+
+const getPredatorCached = createUpstreamCache({
+  name: 'PREDATOR',
+  ttlMs: HOUR_MS,
+  fetcher: async (nowMs) => {
+    const html = await rotationFetchText(BATCH1_ENDPOINTS.predator);
+    return parsePredatorHtml(html, nowMs);
+  },
+});
+
+const getServersCached = createUpstreamCache({
+  name: 'SERVERS',
+  ttlMs: FIVE_MIN_MS,
+  fetcher: async (nowMs) => {
+    const html = await rotationFetchText(BATCH1_ENDPOINTS.servers);
+    return parseServersHtml(html, nowMs);
+  },
+});
+
+const getNewsCached = createUpstreamCache({
+  name: 'NEWS',
+  ttlMs: SIX_HOURS_MS,
+  fetcher: async (nowMs) => {
+    const json = await rotationFetchJson(BATCH1_ENDPOINTS.steamNews);
+    return parseSteamNewsPayload(json, nowMs);
+  },
+});
+
 // ---------- 路由处理 ----------
 
 async function handleAalcApi(req, res, sub, method, isHead, ip) {
@@ -1561,6 +2252,36 @@ async function handleRequest(req, res) {
       return;
     }
     sendJson(res, 200, payload, { 'Cache-Control': 'public, max-age=60' }, isHead);
+    return;
+  }
+
+  // Apex 第一批免 Key 代理缓存（shop / predator / servers / news）
+  const apexProxyRoutes = {
+    '/apex/api/shop': { limiter: limiters.shopGet, get: getShopCached, errCode: 'SHOP_UNAVAILABLE', maxAge: 300 },
+    '/apex/api/predator': { limiter: limiters.predatorGet, get: getPredatorCached, errCode: 'PREDATOR_UNAVAILABLE', maxAge: 300 },
+    '/apex/api/servers': { limiter: limiters.serversGet, get: getServersCached, errCode: 'SERVERS_UNAVAILABLE', maxAge: 60 },
+    '/apex/api/news': { limiter: limiters.newsGet, get: getNewsCached, errCode: 'NEWS_UNAVAILABLE', maxAge: 300 },
+  };
+  const proxyRoute = apexProxyRoutes[pathname];
+  if (proxyRoute) {
+    if (method !== 'GET' && !isHead) {
+      sendJson(res, 405, { ok: false, error: 'METHOD_NOT_ALLOWED' }, { Allow: 'GET, HEAD' });
+      return;
+    }
+    const lim = proxyRoute.limiter.consume(ip);
+    if (!lim.allowed) {
+      sendRateLimited(res, lim.retryAfterSec);
+      return;
+    }
+    const payload = await proxyRoute.get();
+    if (!payload) {
+      sendJson(res, 503, { ok: false, error: proxyRoute.errCode }, {
+        'Cache-Control': 'no-store',
+        'Retry-After': '60',
+      }, isHead);
+      return;
+    }
+    sendJson(res, 200, payload, { 'Cache-Control': `public, max-age=${proxyRoute.maxAge}` }, isHead);
     return;
   }
 

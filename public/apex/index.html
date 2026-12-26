@@ -4,11 +4,11 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="color-scheme" content="dark" />
-  <meta name="description" content="Apex Legends 个人站子页：地图轮换置于首位，含新闻热点事件聚合、个人战绩框架、传奇「變幻」(Alter) 查证专卡、武器资料卡与小工具候选。" />
+  <meta name="description" content="Apex Legends 个人站子页：地图轮换与服务器状态、猎杀者门槛、Steam 实时新闻热点、轮换商店、个人战绩框架、传奇「變幻」(Alter) 查证专卡、武器资料卡与小工具候选。" />
   <meta name="theme-color" content="#0b0c0e" />
   <title>APEX HUB — 页面雏形</title>
   <link rel="icon" type="image/png" href="./assets/apex-logo-mini.png" />
-  <link rel="stylesheet" href="./style.css?v=20261225-2230" />
+  <link rel="stylesheet" href="./style.css?v=20261226-1250" />
 </head>
 <body data-theme="apex">
   <a class="skip-link" href="#main">跳至主要内容</a>
@@ -25,6 +25,7 @@
       <nav class="site-nav" aria-label="页内导航">
         <a href="#rotation" class="nav-link">轮换</a>
         <a href="#news" class="nav-link">热点</a>
+        <a href="#shop" class="nav-link">商店</a>
         <a href="#stats" class="nav-link">战绩</a>
         <a href="#catalog" class="nav-link">资料</a>
         <a href="#tools" class="nav-link">工具</a>
@@ -99,10 +100,29 @@
     <section class="section section-rotation-first" id="rotation" aria-labelledby="heading-rotation">
       <div class="container">
         <div class="section-head">
-          <div class="section-kicker">
-            <span class="section-num">01</span>
-            <span>MAP ROTATION</span>
-            <span class="sample-badge" id="rotation-source-badge">实时轮换加载中…</span>
+          <div class="section-kicker section-kicker-split">
+            <div class="kicker-left">
+              <span class="section-num">01</span>
+              <span>MAP ROTATION</span>
+              <span class="sample-badge" id="rotation-source-badge">实时轮换加载中…</span>
+            </div>
+            <div class="server-status-bar">
+              <details class="server-status-lamp" id="server-status-lamp" data-level="unknown">
+                <summary class="server-status-summary" aria-label="查看 Asia 服务器状态详情">
+                  <span class="srv-dot" aria-hidden="true"></span>
+                  <span class="srv-label" id="server-status-label">Asia 服务器：检测中…</span>
+                  <svg class="icon srv-chevron" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M6 9l6 6 6-6" />
+                  </svg>
+                </summary>
+                <div class="server-status-popover">
+                  <p class="srv-pop-meta mono-label" id="server-status-meta">正在读取服务器状态…</p>
+                  <ul class="srv-service-list" id="server-status-list"></ul>
+                  <a class="attribution-link" id="server-status-pop-attr" href="https://apexlegendsstatus.com/" target="_blank" rel="noopener">Data from apexlegendsstatus.com</a>
+                </div>
+              </details>
+              <a class="srv-attr mono-label" href="https://apexlegendsstatus.com/" target="_blank" rel="noopener">Data from apexlegendsstatus.com</a>
+            </div>
           </div>
           <div class="section-title-row">
             <h2 id="heading-rotation">地图轮换</h2>
@@ -168,6 +188,24 @@
           </article>
         </div>
 
+        <!-- 猎杀者门槛 RP 小卡（解析成功才显示，失败保持 hidden） -->
+        <aside class="predator-card" id="predator-card" aria-labelledby="heading-predator" hidden>
+          <div class="predator-head">
+            <div class="predator-title-group">
+              <span class="predator-tag mono-label">PREDATOR CAP</span>
+              <h3 id="heading-predator">猎杀者门槛 RP</h3>
+              <span class="predator-split mono-label" id="predator-split" hidden></span>
+            </div>
+            <div class="predator-meta">
+              <span class="predator-updated mono-label" id="predator-updated"></span>
+              <a class="attribution-link mono-label" id="predator-attribution" href="https://apexlegendsstatus.com/points-for-predator" target="_blank" rel="noopener">Data from apexlegendsstatus.com</a>
+            </div>
+          </div>
+          <div class="predator-grid" id="predator-grid">
+            <!-- JS 安全构建 -->
+          </div>
+          <p class="predator-foot">注：门槛为各平台排位前 750 名最低 RP，源站每小时刷新；「大师及猎杀*」为 ALS 数据库统计下限，可能低于实际总数。</p>
+        </aside>
 
         <!-- 轮换数据来源说明 -->
         <details class="api-panel">
@@ -201,7 +239,7 @@
           <div class="section-kicker">
             <span class="section-num">02</span>
             <span>HOT NEWS</span>
-            <span class="sample-badge" id="news-source-badge">示例数据 · 真实条目抓取于 2026-12-25</span>
+            <span class="sample-badge" id="news-source-badge">实时新闻加载中…</span>
           </div>
           <div class="section-title-row">
             <h2 id="heading-news">新闻热点</h2>
@@ -220,7 +258,7 @@
 
         <div class="news-status-row">
           <p class="catalog-meta muted" id="news-count" aria-live="polite"></p>
-          <span class="news-data-state mono-label" id="news-data-state">正在读取 ./news.json…</span>
+          <span class="news-data-state mono-label" id="news-data-state">正在读取 ./api/news…</span>
         </div>
 
         <div class="news-grid" id="news-grid">
@@ -237,20 +275,16 @@
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
               <path d="M4 6h16M4 12h16M4 18h10" />
             </svg>
-            <span>来源组合与静态更新说明（news.json / scripts/fetch-news.mjs）</span>
+            <span>新闻数据源说明（/apex/api/news 缓存代理 + ./news.json 回退）</span>
             <svg class="icon chevron" viewBox="0 0 24 24" aria-hidden="true">
               <path d="M6 9l6 6 6-6" />
             </svg>
           </summary>
           <div class="api-body">
             <p>
-              定位为<strong>热点事件聚合</strong>而非单一官方公告栏：覆盖版本更新、活动、赛事电竞与社区热议，每条标注来源并跳转原文，不转载全文、不盗图。
-              页面优先读取同目录静态 <code>./news.json</code>；若读取失败或直接以 <code>file://</code> 打开，则自动回退到 <code>app.js</code> 内嵌的同一份示例数据。
+              页面优先经本站同源代理 <code>/apex/api/news</code> 读取 Steam 官方公告（<code>ISteamNews</code> appid=1172470，仅取 <code>steam_community_announcements</code> 官方频道），服务端内存缓存 6 小时、单飞合并、失败返回旧缓存或 503；若接口不可用则自动回退同目录静态 <code>./news.json</code> 或内嵌示例数据。
             </p>
-            <pre class="code-block"><code>// 推荐自动主源：Steam ISteamNews API（公开免 Key，零依赖脚本原子写入）
-node scripts/fetch-news.mjs              # 写 public/apex/news.json（失败保留旧文件）
-node scripts/fetch-news.mjs --dry-run    # 仅测试抓取与分类，不覆盖文件</code></pre>
-            <p class="api-hint">完整来源评估、推荐组合（Steam 自动主源 + EA/ALGS 人工补充 + Reddit 二期 + X/小黑盒/B站外链）与热度算法详见根目录 <code>新闻来源评估.md</code>。</p>
+            <p class="api-hint">仅展示标题、日期、来源、约 120 字摘要与原文链接，不转载全文、不热链外部图片。热度分按分类权重 + 时效指数衰减 + 官方加成计算。</p>
           </div>
         </details>
       </div>
@@ -260,12 +294,56 @@ node scripts/fetch-news.mjs --dry-run    # 仅测试抓取与分类，不覆盖�
       <span class="rift-seam-node"></span>
     </div>
 
-    <!-- 03 个人战绩占位 -->
-    <section class="section" id="stats" aria-labelledby="heading-stats">
+    <!-- 03 轮换商店（纯文字 + 稀有度色条，不热链外部图片） -->
+    <section class="section" id="shop" aria-labelledby="heading-shop">
       <div class="container">
         <div class="section-head">
           <div class="section-kicker">
             <span class="section-num">03</span>
+            <span>ITEM SHOP</span>
+            <span class="sample-badge" id="shop-source-badge">商店数据加载中…</span>
+          </div>
+          <div class="section-title-row">
+            <h2 id="heading-shop">轮换商店</h2>
+            <a class="attribution-link mono-label" id="shop-attribution" href="https://itemshop.gg/apex-legends" target="_blank" rel="noopener">Data from itemshop.gg</a>
+          </div>
+        </div>
+
+        <div class="shop-toolbar">
+          <div class="filter-chips" id="shop-filter-chips" role="group" aria-label="商店分区筛选">
+            <!-- JS 动态构建 -->
+          </div>
+        </div>
+
+        <div class="news-status-row">
+          <p class="catalog-meta muted" id="shop-count" aria-live="polite"></p>
+          <span class="news-data-state mono-label" id="shop-data-state">正在读取 ./api/shop…</span>
+        </div>
+
+        <div class="shop-sections" id="shop-sections">
+          <!-- JS 安全构建：纯文字 + 稀有度色条 -->
+        </div>
+
+        <div class="empty-state" id="shop-empty" hidden>
+          <p id="shop-empty-text">商店数据暂不可用，请稍后刷新查看。</p>
+        </div>
+
+        <p class="section-footnote">
+          说明：商店经本站服务端代理 <code>/apex/api/shop</code> 拉取并缓存 1 小时，为避免外部图片热链与失效风险，仅展示物品名称、类型、稀有度色条、价格（Apex Coins / Exotic Shards）与下架剩余时间。数据来源：<a class="inline-link" href="https://itemshop.gg/apex-legends" target="_blank" rel="noopener">itemshop.gg</a>，实际售卖请以游戏内为准。
+        </p>
+      </div>
+    </section>
+
+    <div class="rift-seam" aria-hidden="true">
+      <span class="rift-seam-node"></span>
+    </div>
+
+    <!-- 04 个人战绩占位 -->
+    <section class="section section-alt" id="stats" aria-labelledby="heading-stats">
+      <div class="container">
+        <div class="section-head">
+          <div class="section-kicker">
+            <span class="section-num">04</span>
             <span>PLAYER PROFILE</span>
             <span class="sample-badge" id="stats-source-badge">示例数据</span>
           </div>
@@ -418,12 +496,12 @@ node scripts/fetch-news.mjs --dry-run    # 仅测试抓取与分类，不覆盖�
       <span class="rift-seam-node"></span>
     </div>
 
-    <!-- 04 传奇 / 武器资料卡 -->
-    <section class="section section-alt" id="catalog" aria-labelledby="heading-catalog">
+    <!-- 05 传奇 / 武器资料卡 -->
+    <section class="section" id="catalog" aria-labelledby="heading-catalog">
       <div class="container">
         <div class="section-head">
           <div class="section-kicker">
-            <span class="section-num">04</span>
+            <span class="section-num">05</span>
             <span>CODEX PREVIEW</span>
             <span class="sample-badge">變幻专卡已查证 · 其余为示例数据</span>
           </div>
@@ -487,12 +565,12 @@ node scripts/fetch-news.mjs --dry-run    # 仅测试抓取与分类，不覆盖�
       <span class="rift-seam-node"></span>
     </div>
 
-    <!-- 05 候选小工具 -->
-    <section class="section" id="tools" aria-labelledby="heading-tools">
+    <!-- 06 候选小工具 -->
+    <section class="section section-alt" id="tools" aria-labelledby="heading-tools">
       <div class="container">
         <div class="section-head">
           <div class="section-kicker">
-            <span class="section-num">05</span>
+            <span class="section-num">06</span>
             <span>UTILITY CANDIDATES</span>
             <span class="sample-badge">候选原型 · 待拍板</span>
           </div>
@@ -649,7 +727,7 @@ node scripts/fetch-news.mjs --dry-run    # 仅测试抓取与分类，不覆盖�
         <img class="footer-mark" src="./assets/apex-logo-mini.png" alt="Apex Legends 图标" width="24" height="24" loading="lazy" decoding="async" />
         <div>
           <strong>APEX HUB 页面雏形</strong>
-          <p class="muted">个人站非商用静态原型 · 热点为 2026-12-25 核实之示例摘要，轮换为实时数据（来源 apexlegendsstatus.com），战绩/武器数值均为示例数据。</p>
+          <p class="muted">个人站非商用静态原型 · 轮换 / 猎杀门槛 / 服务器状态来源 <a class="inline-link" href="https://apexlegendsstatus.com/" target="_blank" rel="noopener">apexlegendsstatus.com</a>，商店来源 <a class="inline-link" href="https://itemshop.gg/apex-legends" target="_blank" rel="noopener">itemshop.gg</a>，新闻来源 Steam ISteamNews API（失败回退本地静态 <code>news.json</code>）；战绩/武器数值均为示例数据。</p>
         </div>
       </div>
 
@@ -681,7 +759,7 @@ node scripts/fetch-news.mjs --dry-run    # 仅测试抓取与分类，不覆盖�
     </svg>
   </button>
 
-  <script src="./app.js?v=20261225-2230" defer></script>
-  <script src="./alter.js?v=20261225-2230" defer></script>
+  <script src="./app.js?v=20261226-1250" defer></script>
+  <script src="./alter.js?v=20261226-1250" defer></script>
 </body>
 </html>
