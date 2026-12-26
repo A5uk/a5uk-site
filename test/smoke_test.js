@@ -112,6 +112,15 @@ async function main() {
       const st = await request(port, { reqPath: '/aalc/api/status' });
       assert.strictEqual(st.status, 503, `${label}: /api/status must return 503`);
       assert.strictEqual(st.json().error, 'AALC_NOT_CONFIGURED');
+      const sDesired = await request(port, { reqPath: '/aalc/api/stream/desired' });
+      assert.strictEqual(sDesired.status, 503, `${label}: /api/stream/desired must return 503`);
+      const sCtrl = await request(port, {
+        method: 'POST',
+        reqPath: '/aalc/api/stream/control',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'start' }),
+      });
+      assert.strictEqual(sCtrl.status, 503, `${label}: /api/stream/control must return 503`);
     });
   }
   console.log('[PASS] 1. Fail-closed token validation (unset / placeholder / short / low-entropy -> 503)');
@@ -386,6 +395,308 @@ async function main() {
     }
     assert.strictEqual(lastStatus, 429, 'Expected 429 lockout after repeated auth failures');
     console.log('[PASS] 3. Brute-force auth failure lockout returns 429');
+  });
+
+  // 4) 实时画面流（JPEG 帧流）接口、鉴权、CSRF、校验、停播、report/status 同步与跳过 globalApi
+  await withServer({
+    AALC_REMOTE_TOKEN: TEST_TOKEN,
+    AALC_STREAM_TTL_MS: 'not-a-number', // 验证非法环境变量回落默认 120s
+  }, 18914, async (port) => {
+    const bearer = { Authorization: `Bearer ${TEST_TOKEN}` };
+    const bearerJson = { ...bearer, 'Content-Type': 'application/json' };
+    const bearerJpeg = { ...bearer, 'Content-Type': 'image/jpeg' };
+
+    // 未鉴权：4 个流端点全 401
+    assert.strictEqual((await request(port, { method: 'POST', reqPath: '/aalc/api/stream/control', headers: { 'Content-Type': 'application/json' }, body: '{"action":"start"}' })).status, 401);
+    assert.strictEqual((await request(port, { reqPath: '/aalc/api/stream/desired' })).status, 401);
+    assert.strictEqual((await request(port, { method: 'POST', reqPath: '/aalc/api/stream/frame', headers: { 'Content-Type': 'image/jpeg' }, body: makeFakeJpeg(256) })).status, 401);
+    assert.strictEqual((await request(port, { reqPath: '/aalc/api/stream/frame?since=0' })).status, 401);
+
+    // 跨源 Origin 403
+    assert.strictEqual((await request(port, {
+      reqPath: '/aalc/api/stream/desired',
+      headers: { ...bearer, Origin: 'https://evil.example' },
+    })).status, 403);
+    assert.strictEqual((await request(port, {
+      method: 'POST',
+      reqPath: '/aalc/api/stream/control',
+      headers: { ...bearerJson, Origin: 'https://evil.example' },
+      body: JSON.stringify({ action: 'start' }),
+    })).status, 403);
+
+    // 登录获取 cookie，验证缺 CSRF 头 -> 403
+    const login = await request(port, {
+      method: 'POST',
+      reqPath: '/aalc/api/login',
+      headers: { 'Content-Type': 'application/json', 'X-AALC-UI': '1' },
+      body: JSON.stringify({ token: TEST_TOKEN }),
+    });
+    assert.strictEqual(login.status, 200);
+    const cookiePair = ((login.headers['set-cookie'] || [])[0] || '').split(';')[0];
+
+    const noCsrf = await request(port, {
+      method: 'POST',
+      reqPath: '/aalc/api/stream/control',
+      headers: { 'Content-Type': 'application/json', Cookie: cookiePair },
+      body: JSON.stringify({ action: 'start' }),
+    });
+    assert.strictEqual(noCsrf.status, 403);
+
+    // 非法 action / 非法 fullscreen / 未启动时 keepalive
+    assert.strictEqual((await request(port, {
+      method: 'POST',
+      reqPath: '/aalc/api/stream/control',
+      headers: { 'Content-Type': 'application/json', Cookie: cookiePair, 'X-AALC-UI': '1' },
+      body: JSON.stringify({ action: 'record' }),
+    })).status, 400);
+    assert.strictEqual((await request(port, {
+      method: 'POST',
+      reqPath: '/aalc/api/stream/control',
+      headers: bearerJson,
+      body: JSON.stringify({ action: 'keepalive', fullscreen: 'yes' }),
+    })).status, 400);
+    assert.strictEqual((await request(port, {
+      method: 'POST',
+      reqPath: '/aalc/api/stream/control',
+      headers: bearerJson,
+      body: JSON.stringify({ action: 'keepalive', fullscreen: true }),
+    })).status, 404);
+
+    // Cookie + CSRF start -> desired active & remaining ~120s
+    const startRes = await request(port, {
+      method: 'POST',
+      reqPath: '/aalc/api/stream/control',
+      headers: { 'Content-Type': 'application/json', Cookie: cookiePair, 'X-AALC-UI': '1' },
+      body: JSON.stringify({ action: 'start' }),
+    });
+    assert.strictEqual(startRes.status, 200);
+    assert.strictEqual(startRes.headers['cache-control'], 'no-store');
+    const startBody = startRes.json();
+    assert.strictEqual(startBody.ok, true);
+    assert.strictEqual(startBody.active, true);
+    assert.strictEqual(startBody.fullscreen, false);
+    assert(startBody.remaining_sec >= 115 && startBody.remaining_sec <= 120, `expected ~120s, got ${startBody.remaining_sec}`);
+    assert(typeof startBody.expires_at === 'number' && startBody.expires_at > 0);
+    assert(Number.isInteger(startBody.frame_seq));
+
+    const desired1 = await request(port, { reqPath: '/aalc/api/stream/desired', headers: bearer });
+    assert.strictEqual(desired1.status, 200);
+    assert.strictEqual(desired1.headers['cache-control'], 'no-store');
+    assert.strictEqual(desired1.json().active, true);
+    assert(desired1.json().remaining_sec >= 115 && desired1.json().remaining_sec <= 120);
+
+    // 无帧时拉取 -> 204 + stream headers
+    const emptyFrame = await request(port, { reqPath: '/aalc/api/stream/frame?since=0', headers: { Cookie: cookiePair } });
+    assert.strictEqual(emptyFrame.status, 204);
+    assert.strictEqual(emptyFrame.headers['cache-control'], 'no-store');
+    assert.strictEqual(emptyFrame.headers['x-stream-seq'], '0');
+    assert(Number(emptyFrame.headers['x-stream-expires-at']) > 0);
+    assert.strictEqual(emptyFrame.headers['x-stream-frame-at'], '0');
+
+    // 非法 since -> 400
+    assert.strictEqual((await request(port, { reqPath: '/aalc/api/stream/frame?since=abc', headers: { Cookie: cookiePair } })).status, 400);
+
+    // 帧校验：超 200KB -> 413；非 JPEG -> 400；错 Content-Type -> 415
+    assert.strictEqual((await request(port, {
+      method: 'POST',
+      reqPath: '/aalc/api/stream/frame',
+      headers: bearerJpeg,
+      body: makeFakeJpeg(200 * 1024 + 1),
+    })).status, 413);
+    assert.strictEqual((await request(port, {
+      method: 'POST',
+      reqPath: '/aalc/api/stream/frame',
+      headers: bearerJpeg,
+      body: Buffer.from('<svg onload=alert(1)></svg>' + 'a'.repeat(200)),
+    })).status, 400);
+    assert.strictEqual((await request(port, {
+      method: 'POST',
+      reqPath: '/aalc/api/stream/frame',
+      headers: { ...bearer, 'Content-Type': 'image/png' },
+      body: makeFakeJpeg(256),
+    })).status, 415);
+
+    // 上传合法 JPEG -> since=0 得 200 + seq 头；since=seq 得 204
+    const frameBuf = makeFakeJpeg(1024);
+    const up1 = await request(port, {
+      method: 'POST',
+      reqPath: '/aalc/api/stream/frame',
+      headers: bearerJpeg,
+      body: frameBuf,
+    });
+    assert.strictEqual(up1.status, 200);
+    assert.strictEqual(up1.headers['cache-control'], 'no-store');
+    const up1Json = up1.json();
+    assert.strictEqual(up1Json.ok, true);
+    assert.strictEqual(up1Json.stored, true);
+    assert.strictEqual(up1Json.desired.active, true);
+    const seq1 = up1Json.seq;
+    assert(Number.isInteger(seq1) && seq1 >= 1);
+
+    const pull1 = await request(port, { reqPath: '/aalc/api/stream/frame?since=0', headers: { Cookie: cookiePair } });
+    assert.strictEqual(pull1.status, 200);
+    assert.strictEqual(pull1.headers['content-type'], 'image/jpeg');
+    assert.strictEqual(pull1.headers['cache-control'], 'no-store');
+    assert.strictEqual(Number(pull1.headers['x-stream-seq']), seq1);
+    assert(Number(pull1.headers['x-stream-frame-at']) > 0);
+    assert(pull1.buf.equals(frameBuf));
+
+    const pullDup = await request(port, { reqPath: `/aalc/api/stream/frame?since=${seq1}`, headers: { Cookie: cookiePair } });
+    assert.strictEqual(pullDup.status, 204);
+    assert.strictEqual(Number(pullDup.headers['x-stream-seq']), seq1);
+
+    // keepalive fullscreen=true -> ~90s；fullscreen=false -> ~120s
+    const kaOn = await request(port, {
+      method: 'POST',
+      reqPath: '/aalc/api/stream/control',
+      headers: { 'Content-Type': 'application/json', Cookie: cookiePair, 'X-AALC-UI': '1' },
+      body: JSON.stringify({ action: 'keepalive', fullscreen: true }),
+    });
+    assert.strictEqual(kaOn.status, 200);
+    assert.strictEqual(kaOn.json().fullscreen, true);
+    assert(kaOn.json().remaining_sec >= 85 && kaOn.json().remaining_sec <= 90, `expected ~90s, got ${kaOn.json().remaining_sec}`);
+
+    const kaOff = await request(port, {
+      method: 'POST',
+      reqPath: '/aalc/api/stream/control',
+      headers: { 'Content-Type': 'application/json', Cookie: cookiePair, 'X-AALC-UI': '1' },
+      body: JSON.stringify({ action: 'keepalive', fullscreen: false }),
+    });
+    assert.strictEqual(kaOff.status, 200);
+    assert.strictEqual(kaOff.json().fullscreen, false);
+    assert(kaOff.json().remaining_sec >= 115 && kaOff.json().remaining_sec <= 120, `expected ~120s, got ${kaOff.json().remaining_sec}`);
+
+    // status 含 stream 概要（不含帧数据）与 report config.stream 与 desired 一致
+    const stRes = await request(port, { reqPath: '/aalc/api/status', headers: { Cookie: cookiePair } });
+    assert.strictEqual(stRes.status, 200);
+    const stStream = stRes.json().stream;
+    assert.strictEqual(stStream.active, true);
+    assert.strictEqual(stStream.fullscreen, false);
+    assert.strictEqual(stStream.frame_seq, seq1);
+    assert(stStream.frame_at > 0);
+    assert.strictEqual(stStream.frameBuf, undefined);
+    assert.strictEqual(stStream.frame_buf, undefined);
+
+    const repRes = await request(port, {
+      method: 'POST',
+      reqPath: '/aalc/api/report',
+      headers: bearerJson,
+      body: JSON.stringify({ aalc_running: true, log_tail: [] }),
+    });
+    assert.strictEqual(repRes.status, 200);
+    const desired2 = (await request(port, { reqPath: '/aalc/api/stream/desired', headers: bearer })).json();
+    assert.deepStrictEqual(repRes.json().config.stream, {
+      active: desired2.active,
+      expires_at: desired2.expires_at,
+      remaining_sec: desired2.remaining_sec,
+      fullscreen: desired2.fullscreen,
+    });
+
+    // 跳过 globalApi (120/分) 验证：连续拉帧 130 次不触发 429
+    for (let i = 0; i < 130; i++) {
+      const r = await request(port, { reqPath: `/aalc/api/stream/frame?since=${seq1}`, headers: { Cookie: cookiePair } });
+      assert.strictEqual(r.status, 204, `frame poll #${i} expected 204, got ${r.status}`);
+    }
+
+    // stop -> desired inactive, 拉帧 404, 再上传帧不存且拉帧仍 404
+    const stopRes = await request(port, {
+      method: 'POST',
+      reqPath: '/aalc/api/stream/control',
+      headers: { 'Content-Type': 'application/json', Cookie: cookiePair, 'X-AALC-UI': '1' },
+      body: JSON.stringify({ action: 'stop' }),
+    });
+    assert.strictEqual(stopRes.status, 200);
+    assert.strictEqual(stopRes.json().active, false);
+
+    const desiredOff = await request(port, { reqPath: '/aalc/api/stream/desired', headers: bearer });
+    assert.strictEqual(desiredOff.json().active, false);
+
+    const pullOff = await request(port, { reqPath: '/aalc/api/stream/frame?since=0', headers: { Cookie: cookiePair } });
+    assert.strictEqual(pullOff.status, 404);
+    assert.strictEqual(pullOff.json().error, 'STREAM_INACTIVE');
+
+    const upAfterStop = await request(port, {
+      method: 'POST',
+      reqPath: '/aalc/api/stream/frame',
+      headers: bearerJpeg,
+      body: makeFakeJpeg(512),
+    });
+    assert.strictEqual(upAfterStop.status, 200);
+    assert.strictEqual(upAfterStop.json().stored, false);
+    assert.strictEqual(upAfterStop.json().desired.active, false);
+
+    const pullStillOff = await request(port, { reqPath: '/aalc/api/stream/frame?since=0', headers: { Cookie: cookiePair } });
+    assert.strictEqual(pullStillOff.status, 404);
+
+    console.log('[PASS] 4. Stream APIs: auth, CSRF, CORS, JPEG limits, seq dedup, keepalive, report/status sync, globalApi bypass & stop cleanup');
+  });
+
+  // 5) 流自动停止：TTL 到期 / keepalive 到期 / 观看者失联超时（desired 不续观看者心跳）
+  await withServer({
+    AALC_REMOTE_TOKEN: TEST_TOKEN,
+    AALC_STREAM_TTL_MS: '280',
+    AALC_STREAM_KEEPALIVE_MS: '180',
+    AALC_STREAM_VIEWER_TIMEOUT_MS: '500',
+  }, 18915, async (port) => {
+    const bearer = { Authorization: `Bearer ${TEST_TOKEN}` };
+    const bearerJson = { ...bearer, 'Content-Type': 'application/json' };
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+    await request(port, {
+      method: 'POST',
+      reqPath: '/aalc/api/stream/control',
+      headers: bearerJson,
+      body: JSON.stringify({ action: 'start' }),
+    });
+    await sleep(360);
+    assert.strictEqual((await request(port, { reqPath: '/aalc/api/stream/desired', headers: bearer })).json().active, false);
+    assert.strictEqual((await request(port, { reqPath: '/aalc/api/stream/frame?since=0', headers: bearer })).status, 404);
+
+    // keepalive 到期测试
+    await request(port, {
+      method: 'POST',
+      reqPath: '/aalc/api/stream/control',
+      headers: bearerJson,
+      body: JSON.stringify({ action: 'start' }),
+    });
+    const ka = await request(port, {
+      method: 'POST',
+      reqPath: '/aalc/api/stream/control',
+      headers: bearerJson,
+      body: JSON.stringify({ action: 'keepalive', fullscreen: true }),
+    });
+    assert.strictEqual(ka.status, 200);
+    assert.strictEqual(ka.json().fullscreen, true);
+    await sleep(260);
+    assert.strictEqual((await request(port, { reqPath: '/aalc/api/stream/desired', headers: bearer })).json().active, false);
+    assert.strictEqual((await request(port, { reqPath: '/aalc/api/stream/frame?since=0', headers: bearer })).status, 404);
+
+    console.log('[PASS] 5. Stream TTL & fullscreen keepalive expiration auto-stop');
+  });
+
+  await withServer({
+    AALC_REMOTE_TOKEN: TEST_TOKEN,
+    AALC_STREAM_TTL_MS: '2000',
+    AALC_STREAM_VIEWER_TIMEOUT_MS: '220',
+  }, 18916, async (port) => {
+    const bearer = { Authorization: `Bearer ${TEST_TOKEN}` };
+    const bearerJson = { ...bearer, 'Content-Type': 'application/json' };
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+    await request(port, {
+      method: 'POST',
+      reqPath: '/aalc/api/stream/control',
+      headers: bearerJson,
+      body: JSON.stringify({ action: 'start' }),
+    });
+    // 中途调用 desired，确认 desired 不刷新 lastViewerAt
+    await sleep(120);
+    assert.strictEqual((await request(port, { reqPath: '/aalc/api/stream/desired', headers: bearer })).json().active, true);
+    await sleep(160);
+    assert.strictEqual((await request(port, { reqPath: '/aalc/api/stream/desired', headers: bearer })).json().active, false);
+    assert.strictEqual((await request(port, { reqPath: '/aalc/api/stream/frame?since=0', headers: bearer })).status, 404);
+
+    console.log('[PASS] 6. Stream viewer timeout auto-stop (desired poll does not refresh lastViewerAt)');
   });
 
   console.log('\nALL SMOKE TESTS PASSED');

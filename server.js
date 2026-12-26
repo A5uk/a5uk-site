@@ -105,7 +105,25 @@ const MAX_COMMAND_BYTES = 1024;
 const MAX_CONFIG_BYTES = 1024;
 const MAX_REPORT_BYTES = 32 * 1024;
 const MAX_SHOT_BYTES = 350 * 1024;
+const MAX_STREAM_FRAME_BYTES = 200 * 1024;
+const MAX_STREAM_CONTROL_BYTES = 1024;
 const MIN_SHOT_BYTES = 128;
+
+function parseClampedEnvMs(name, fallback, min, max) {
+  const raw = process.env[name];
+  if (typeof raw !== 'string') return fallback;
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) return fallback;
+  const val = Number(trimmed);
+  if (!Number.isSafeInteger(val) || val <= 0) return fallback;
+  if (val < min) return min;
+  if (val > max) return max;
+  return val;
+}
+
+const STREAM_TTL_MS = parseClampedEnvMs('AALC_STREAM_TTL_MS', 120_000, 100, 600_000);
+const STREAM_KEEPALIVE_MS = parseClampedEnvMs('AALC_STREAM_KEEPALIVE_MS', 90_000, 100, 600_000);
+const STREAM_VIEWER_TIMEOUT_MS = parseClampedEnvMs('AALC_STREAM_VIEWER_TIMEOUT_MS', 20_000, 100, 300_000);
 const BODY_TIMEOUT_MS = 10_000;
 const CMD_TTL_SEC = 60;
 const SAME_ACTION_COOLDOWN_MS = 1500;
@@ -181,6 +199,16 @@ const state = {
   screenshotBuf: null,
   screenshotAt: 0,
   screenshotBytes: 0,
+  stream: {
+    active: false,
+    expiresAt: 0,
+    fullscreen: false,
+    lastViewerAt: 0,
+    frameBuf: null,
+    frameSeq: 0,
+    frameAt: 0,
+    frameBytes: 0,
+  },
 };
 
 // Map<sha256(sidHex), { createdAt, lastSeenAt }>
@@ -317,9 +345,9 @@ function sanitizeStatus(raw) {
   };
 }
 
-function isValidJpeg(buf) {
+function isValidJpeg(buf, maxBytes = MAX_SHOT_BYTES) {
   if (!Buffer.isBuffer(buf)) return false;
-  if (buf.length < MIN_SHOT_BYTES || buf.length > MAX_SHOT_BYTES) return false;
+  if (buf.length < MIN_SHOT_BYTES || buf.length > maxBytes) return false;
   return (
     buf[0] === 0xff &&
     buf[1] === 0xd8 &&
@@ -327,6 +355,68 @@ function isValidJpeg(buf) {
     buf[buf.length - 2] === 0xff &&
     buf[buf.length - 1] === 0xd9
   );
+}
+
+function clearStreamSession() {
+  const s = state.stream;
+  s.active = false;
+  s.expiresAt = 0;
+  s.fullscreen = false;
+  s.lastViewerAt = 0;
+  s.frameBuf = null;
+  s.frameAt = 0;
+  s.frameBytes = 0;
+}
+
+function refreshStreamState(nowMs = Date.now()) {
+  const s = state.stream;
+  if (!s.active) {
+    if (s.frameBuf !== null) {
+      s.frameBuf = null;
+      s.frameAt = 0;
+      s.frameBytes = 0;
+    }
+    return false;
+  }
+  if (nowMs >= s.expiresAt) {
+    logEvent('INFO', 'STREAM_EXPIRED');
+    clearStreamSession();
+    return false;
+  }
+  if (s.lastViewerAt > 0 && nowMs - s.lastViewerAt > STREAM_VIEWER_TIMEOUT_MS) {
+    logEvent('INFO', 'STREAM_VIEWER_TIMEOUT');
+    clearStreamSession();
+    return false;
+  }
+  return true;
+}
+
+function getStreamDesired(nowMs = Date.now()) {
+  const s = state.stream;
+  if (!s.active) {
+    return {
+      active: false,
+      expires_at: 0,
+      remaining_sec: 0,
+      fullscreen: false,
+    };
+  }
+  return {
+    active: true,
+    expires_at: s.expiresAt / 1000,
+    remaining_sec: Math.max(0, Math.ceil((s.expiresAt - nowMs) / 1000)),
+    fullscreen: s.fullscreen,
+  };
+}
+
+function getStreamSummary(nowMs = Date.now()) {
+  const desired = getStreamDesired(nowMs);
+  const s = state.stream;
+  return {
+    ...desired,
+    frame_seq: s.frameSeq,
+    frame_at: s.frameAt > 0 ? s.frameAt / 1000 : 0,
+  };
 }
 
 // ---------- 纯内存限流器 ----------
@@ -430,6 +520,10 @@ const limiters = {
   report: new SlidingWindowLimiter(30, 60_000, 0),
   shotPost: new SlidingWindowLimiter(10, 60_000, 0),
   shotGet: new SlidingWindowLimiter(20, 60_000, 0),
+  streamControl: new SlidingWindowLimiter(30, 60_000, 0),
+  streamFrameGet: new SlidingWindowLimiter(300, 60_000, 0),
+  streamFramePost: new SlidingWindowLimiter(240, 60_000, 0),
+  streamDesired: new SlidingWindowLimiter(60, 60_000, 0),
   rotationGet: new SlidingWindowLimiter(30, 60_000, 0),
   shopGet: new SlidingWindowLimiter(30, 60_000, 0),
   predatorGet: new SlidingWindowLimiter(30, 60_000, 0),
@@ -443,6 +537,7 @@ const cleanupTimer = setInterval(() => {
   for (const [k, s] of sessions) {
     if (now - s.lastSeenAt > SESSION_TTL_MS) sessions.delete(k);
   }
+  refreshStreamState(now);
 }, 5 * 60_000);
 cleanupTimer.unref();
 
@@ -1859,7 +1954,7 @@ const getNewsCached = createUpstreamCache({
 
 // ---------- 路由处理 ----------
 
-async function handleAalcApi(req, res, sub, method, isHead, ip) {
+async function handleAalcApi(req, res, sub, method, isHead, ip, searchParams = new URLSearchParams()) {
   // 健康检查：始终可访问，不暴露任何口令信息
   if ((method === 'GET' || isHead) && sub === '/api/health') {
     sendJson(res, 200, {
@@ -1899,11 +1994,19 @@ async function handleAalcApi(req, res, sub, method, isHead, ip) {
     return;
   }
 
-  // 全局 API 限流
-  const gLim = limiters.globalApi.consume(ip);
-  if (!gLim.allowed) {
-    sendRateLimited(res, gLim.retryAfterSec);
-    return;
+  const isStreamRoute = (
+    sub === '/api/stream/control' ||
+    sub === '/api/stream/frame' ||
+    sub === '/api/stream/desired'
+  );
+
+  // 全局 API 限流（流通道走独立限流，跳过 globalApi 以避免 3fps 触发 120/分）
+  if (!isStreamRoute) {
+    const gLim = limiters.globalApi.consume(ip);
+    if (!gLim.allowed) {
+      sendRateLimited(res, gLim.retryAfterSec);
+      return;
+    }
   }
 
   // 登出可随时调用
@@ -1978,11 +2081,190 @@ async function handleAalcApi(req, res, sub, method, isHead, ip) {
 
   clearExpiredCmd();
 
+  // ---- 实时画面流通道（JPEG 帧流，纯内存最新一帧，no-store） ----
+  if (method === 'POST' && sub === '/api/stream/control') {
+    const scLim = limiters.streamControl.consume(ip);
+    if (!scLim.allowed) {
+      sendRateLimited(res, scLim.retryAfterSec);
+      return;
+    }
+    let data;
+    try {
+      data = await readJsonBody(req, MAX_STREAM_CONTROL_BYTES);
+    } catch (err) {
+      handleBodyError(res, err);
+      return;
+    }
+    const action = typeof data.action === 'string' ? data.action.trim() : '';
+    if (action !== 'start' && action !== 'stop' && action !== 'keepalive') {
+      sendJson(res, 400, { ok: false, error: 'INVALID_STREAM_ACTION' });
+      return;
+    }
+    if (data.fullscreen !== undefined && typeof data.fullscreen !== 'boolean') {
+      sendJson(res, 400, { ok: false, error: 'INVALID_FULLSCREEN_VALUE' });
+      return;
+    }
+
+    const nowMs = Date.now();
+    const s = state.stream;
+    if (action === 'start') {
+      const wasActive = refreshStreamState(nowMs);
+      s.active = true;
+      s.fullscreen = false;
+      s.expiresAt = nowMs + STREAM_TTL_MS;
+      s.lastViewerAt = nowMs;
+      if (!wasActive) {
+        logEvent('INFO', 'STREAM_STARTED');
+      }
+      sendJson(res, 200, {
+        ok: true,
+        server_time: nowMs / 1000,
+        ...getStreamSummary(nowMs),
+      });
+      return;
+    }
+
+    if (action === 'stop') {
+      const wasActive = s.active;
+      clearStreamSession();
+      if (wasActive) {
+        logEvent('INFO', 'STREAM_STOPPED');
+      }
+      sendJson(res, 200, {
+        ok: true,
+        server_time: nowMs / 1000,
+        ...getStreamSummary(nowMs),
+      });
+      return;
+    }
+
+    // keepalive
+    if (!refreshStreamState(nowMs)) {
+      sendJson(res, 404, {
+        ok: false,
+        error: 'STREAM_INACTIVE',
+        server_time: nowMs / 1000,
+        ...getStreamSummary(nowMs),
+      });
+      return;
+    }
+    if (typeof data.fullscreen === 'boolean') {
+      s.fullscreen = data.fullscreen;
+    }
+    s.expiresAt = nowMs + (s.fullscreen ? STREAM_KEEPALIVE_MS : STREAM_TTL_MS);
+    sendJson(res, 200, {
+      ok: true,
+      server_time: nowMs / 1000,
+      ...getStreamSummary(nowMs),
+    });
+    return;
+  }
+
+  if (method === 'GET' && sub === '/api/stream/desired') {
+    const sdLim = limiters.streamDesired.consume(ip);
+    if (!sdLim.allowed) {
+      sendRateLimited(res, sdLim.retryAfterSec);
+      return;
+    }
+    const nowMs = Date.now();
+    refreshStreamState(nowMs);
+    // desired 轮询不更新 lastViewerAt（那是观看者心跳）
+    sendJson(res, 200, {
+      ok: true,
+      ...getStreamDesired(nowMs),
+    });
+    return;
+  }
+
+  if (method === 'GET' && sub === '/api/stream/frame') {
+    const sfLim = limiters.streamFrameGet.consume(ip);
+    if (!sfLim.allowed) {
+      sendRateLimited(res, sfLim.retryAfterSec);
+      return;
+    }
+    let since = 0;
+    const rawSince = searchParams.get('since');
+    if (rawSince !== null && rawSince !== '') {
+      if (!/^\d{1,12}$/.test(rawSince)) {
+        sendJson(res, 400, { ok: false, error: 'INVALID_SINCE' });
+        return;
+      }
+      since = Number(rawSince);
+    }
+    const nowMs = Date.now();
+    if (!refreshStreamState(nowMs)) {
+      sendJson(res, 404, { ok: false, error: 'STREAM_INACTIVE' });
+      return;
+    }
+    const s = state.stream;
+    s.lastViewerAt = nowMs;
+    const streamHeaders = {
+      'Cache-Control': 'no-store',
+      'X-Stream-Seq': String(s.frameSeq),
+      'X-Stream-Expires-At': String(s.expiresAt / 1000),
+      'X-Stream-Frame-At': s.frameAt > 0 ? String(s.frameAt / 1000) : '0',
+    };
+    if (!s.frameBuf || s.frameSeq <= since) {
+      res.writeHead(204, { ...SECURITY_HEADERS, ...streamHeaders });
+      res.end();
+      return;
+    }
+    sendBytes(res, 200, s.frameBuf, 'image/jpeg', streamHeaders);
+    return;
+  }
+
+  if (method === 'POST' && sub === '/api/stream/frame') {
+    const spLim = limiters.streamFramePost.consume(ip);
+    if (!spLim.allowed) {
+      sendRateLimited(res, spLim.retryAfterSec);
+      return;
+    }
+    if (!hasContentType(req, 'image/jpeg')) {
+      sendJson(res, 415, { ok: false, error: 'UNSUPPORTED_MEDIA_TYPE' });
+      return;
+    }
+    let buf;
+    try {
+      buf = await readBody(req, MAX_STREAM_FRAME_BYTES);
+    } catch (err) {
+      handleBodyError(res, err);
+      return;
+    }
+    if (!isValidJpeg(buf, MAX_STREAM_FRAME_BYTES)) {
+      sendJson(res, 400, { ok: false, error: 'INVALID_JPEG' });
+      return;
+    }
+    const nowMs = Date.now();
+    const s = state.stream;
+    if (!refreshStreamState(nowMs)) {
+      sendJson(res, 200, {
+        ok: true,
+        stored: false,
+        seq: s.frameSeq,
+        desired: getStreamDesired(nowMs),
+      });
+      return;
+    }
+    s.frameSeq += 1;
+    s.frameBuf = buf;
+    s.frameAt = nowMs;
+    s.frameBytes = buf.length;
+    sendJson(res, 200, {
+      ok: true,
+      stored: true,
+      seq: s.frameSeq,
+      desired: getStreamDesired(nowMs),
+    });
+    return;
+  }
+
   if (method === 'GET' && sub === '/api/status') {
+    const nowMs = Date.now();
+    refreshStreamState(nowMs);
     sendJson(res, 200, {
       ok: true,
       session_id: SESSION_ID,
-      server_time: nowSec(),
+      server_time: nowMs / 1000,
       status: state.status,
       last_report_at: state.lastReportAt,
       pending_command: state.pendingCommand,
@@ -1992,6 +2274,7 @@ async function handleAalcApi(req, res, sub, method, isHead, ip) {
       auto_rescue_updated_at: state.autoRescueUpdatedAt,
       screenshot_at: state.screenshotAt,
       screenshot_bytes: state.screenshotBytes,
+      stream: getStreamSummary(nowMs),
     });
     return;
   }
@@ -2034,13 +2317,16 @@ async function handleAalcApi(req, res, sub, method, isHead, ip) {
       };
     }
 
+    const nowMs = Date.now();
+    refreshStreamState(nowMs);
     sendJson(res, 200, {
       ok: true,
       session_id: SESSION_ID,
-      server_time: nowSec(),
+      server_time: nowMs / 1000,
       command: cmd,
       config: {
         auto_rescue_enabled: state.autoRescueEnabled,
+        stream: getStreamDesired(nowMs),
       },
     });
     return;
@@ -2288,7 +2574,10 @@ async function handleRequest(req, res) {
   // AALC API
   if (pathname.startsWith(`${BASE_PATH}/api/`)) {
     const sub = pathname.slice(BASE_PATH.length);
-    await handleAalcApi(req, res, sub, method, isHead, ip);
+    const rawUrl = req.url || '/';
+    const qIdx = rawUrl.indexOf('?');
+    const searchParams = qIdx >= 0 ? new URLSearchParams(rawUrl.slice(qIdx + 1)) : new URLSearchParams();
+    await handleAalcApi(req, res, sub, method, isHead, ip, searchParams);
     return;
   }
 

@@ -5,6 +5,12 @@
   const FETCH_TIMEOUT_MS = 8000;
   const CONFIRM_HOLD_MS = 1100;
   const COLLAPSE_MS = 620;
+  const STREAM_POLL_MS = 350;
+  const STREAM_FETCH_TIMEOUT_MS = 6000;
+  const STREAM_KEEPALIVE_INTERVAL_MS = 30_000;
+  const STREAM_FRAME_STALE_SEC = 5;
+  const STREAM_MAX_CONSEC_ERRORS = 8;
+  const STREAM_TRAFFIC_WARN_SEC = 180;
 
   const ACTION_LABELS = {
     start: '开始运行',
@@ -76,6 +82,23 @@
     arCancelBtn: el('arCancelBtn'),
     arConfirmBtn: el('arConfirmBtn'),
     autoRescueMsg: el('autoRescueMsg'),
+    streamStateMeta: el('streamStateMeta'),
+    streamContainer: el('streamContainer'),
+    streamImg: el('streamImg'),
+    streamPlaceholder: el('streamPlaceholder'),
+    streamBigPlayBtn: el('streamBigPlayBtn'),
+    streamOverlay: el('streamOverlay'),
+    streamOverlayText: el('streamOverlayText'),
+    streamPlayBtn: el('streamPlayBtn'),
+    streamStopBtn: el('streamStopBtn'),
+    streamFsBtn: el('streamFsBtn'),
+    streamFsIconEnter: el('streamFsIconEnter'),
+    streamFsIconExit: el('streamFsIconExit'),
+    streamFsLabel: el('streamFsLabel'),
+    streamCountdown: el('streamCountdown'),
+    streamElapsed: el('streamElapsed'),
+    streamFrameAge: el('streamFrameAge'),
+    streamMsg: el('streamMsg'),
     shotMeta: el('shotMeta'),
     loadShotBtn: el('loadShotBtn'),
     clearShotBtn: el('clearShotBtn'),
@@ -112,6 +135,26 @@
   let latestShotBytes = 0;
   let awaitingShotBaseline = null;
   let activeView = 'boot';
+
+  // Live stream player state (zero traffic until user clicks Play or Fullscreen)
+  let streamPlaying = false;
+  let streamStarting = false;
+  let streamSeq = 0;
+  let streamBlobUrl = null;
+  let streamPendingRevokeUrl = null;
+  let streamTimer = null;
+  let streamTickTimer = null;
+  let streamKeepaliveTimer = null;
+  let streamFetchCtrl = null;
+  let streamStartedAtMs = 0;
+  let streamExpiresAtSec = 0;
+  let streamFrameAtSec = 0;
+  let streamServerOffsetSec = 0;
+  let streamFullscreen = false;
+  let streamConsecErrors = 0;
+  let streamHasFirstFrame = false;
+  let streamTrafficWarned = false;
+  let streamGeneration = 0;
 
   function setBadge(text, level, loading = false) {
     ui.onlineBadgeText.textContent = text;
@@ -407,9 +450,11 @@
     renderLogEmpty('暂无数据');
     ui.shotMeta.textContent = '暂无截图';
     ui.loadShotBtn.disabled = true;
+    stopStreamLocal('', '', false);
     clearShotView('打开页面不会自动下载图片，点击上方按钮按需加载。', false);
     setMsg(ui.cmdMsg, '');
     setMsg(ui.autoRescueMsg, '');
+    setMsg(ui.streamMsg, '');
     setMsg(ui.shotMsg, '');
   }
 
@@ -957,7 +1002,532 @@
     }
   }
 
+  function fmtElapsed(sec) {
+    const whole = Math.max(0, Math.floor(sec));
+    const h = Math.floor(whole / 3600);
+    const m = Math.floor((whole % 3600) / 60);
+    const s = whole % 60;
+    const pad = (n) => String(n).padStart(2, '0');
+    if (h > 0) return `${pad(h)}:${pad(m)}:${pad(s)}`;
+    return `${pad(m)}:${pad(s)}`;
+  }
+
+  function getServerNowSec() {
+    return Date.now() / 1000 + streamServerOffsetSec;
+  }
+
+  function isStreamInFullscreen() {
+    const fsEl = document.fullscreenElement || document.webkitFullscreenElement || null;
+    return fsEl === ui.streamContainer;
+  }
+
+  function updateFsButtonUi() {
+    const inFs = isStreamInFullscreen();
+    ui.streamFsIconEnter.classList.toggle('hidden', inFs);
+    ui.streamFsIconExit.classList.toggle('hidden', !inFs);
+    ui.streamFsLabel.textContent = inFs ? '退出全屏' : '全屏';
+  }
+
+  function revokeStreamBlobs() {
+    if (streamPendingRevokeUrl) {
+      URL.revokeObjectURL(streamPendingRevokeUrl);
+      streamPendingRevokeUrl = null;
+    }
+    if (streamBlobUrl) {
+      URL.revokeObjectURL(streamBlobUrl);
+      streamBlobUrl = null;
+    }
+  }
+
+  function clearStreamTimers() {
+    if (streamTimer !== null) {
+      clearTimeout(streamTimer);
+      streamTimer = null;
+    }
+    if (streamTickTimer !== null) {
+      clearInterval(streamTickTimer);
+      streamTickTimer = null;
+    }
+    if (streamKeepaliveTimer !== null) {
+      clearInterval(streamKeepaliveTimer);
+      streamKeepaliveTimer = null;
+    }
+    if (streamFetchCtrl !== null) {
+      streamFetchCtrl.abort();
+      streamFetchCtrl = null;
+    }
+  }
+
+  function sendStreamStopBeacon() {
+    try {
+      fetch('./api/stream/control', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-AALC-UI': '1',
+        },
+        credentials: 'same-origin',
+        cache: 'no-store',
+        keepalive: true,
+        body: JSON.stringify({ action: 'stop' }),
+      }).catch(() => {});
+    } catch {
+      // ignore network/unload errors
+    }
+  }
+
+  function stopStreamLocal(msgText = '', msgLevel = '', exitFs = false) {
+    streamGeneration += 1;
+    streamPlaying = false;
+    streamStarting = false;
+    clearStreamTimers();
+
+    ui.streamImg.removeAttribute('src');
+    ui.streamImg.classList.add('hidden');
+    revokeStreamBlobs();
+
+    streamSeq = 0;
+    streamExpiresAtSec = 0;
+    streamFrameAtSec = 0;
+    streamStartedAtMs = 0;
+    streamFullscreen = false;
+    streamConsecErrors = 0;
+    streamHasFirstFrame = false;
+    streamTrafficWarned = false;
+
+    ui.streamPlaceholder.classList.remove('hidden');
+    ui.streamOverlay.classList.add('hidden');
+    ui.streamOverlayText.textContent = '等待画面推流…';
+    ui.streamPlayBtn.classList.remove('hidden');
+    ui.streamPlayBtn.disabled = false;
+    setBtnBusy(ui.streamPlayBtn, false);
+    ui.streamBigPlayBtn.disabled = false;
+    ui.streamStopBtn.classList.add('hidden');
+    ui.streamStateMeta.textContent = '待机 · 零流量';
+    ui.streamCountdown.textContent = '待机';
+    ui.streamCountdown.className = 'stream-pill';
+    ui.streamElapsed.textContent = '已播 00:00';
+    ui.streamFrameAge.textContent = '帧龄 --';
+    ui.streamFrameAge.className = 'stream-pill';
+
+    if (exitFs && isStreamInFullscreen()) {
+      const exitFn = document.exitFullscreen || document.webkitExitFullscreen;
+      if (typeof exitFn === 'function') {
+        try {
+          const p = exitFn.call(document);
+          if (p && typeof p.catch === 'function') p.catch(() => {});
+        } catch {
+          // ignore
+        }
+      }
+    }
+    updateFsButtonUi();
+    if (msgText) {
+      setMsg(ui.streamMsg, msgText, msgLevel);
+    }
+  }
+
+  function stopStream(msgText = '已停止播放，画面缓存已清除。', msgLevel = '') {
+    const shouldNotify = streamPlaying || streamStarting;
+    stopStreamLocal(msgText, msgLevel, true);
+    if (shouldNotify) {
+      sendStreamStopBeacon();
+    }
+  }
+
+  function syncServerClock(data) {
+    if (data && typeof data.server_time === 'number' && Number.isFinite(data.server_time)) {
+      streamServerOffsetSec = data.server_time - Date.now() / 1000;
+    }
+  }
+
+  function updateStreamHud() {
+    if (!streamPlaying) return;
+    const elapsedSec = Math.max(0, Math.floor((Date.now() - streamStartedAtMs) / 1000));
+    ui.streamElapsed.textContent = `已播 ${fmtElapsed(elapsedSec)}`;
+
+    if (streamFullscreen) {
+      ui.streamStateMeta.textContent = '全屏持续播放';
+      ui.streamCountdown.textContent = '全屏持续播放';
+      ui.streamCountdown.className = 'stream-pill is-ok';
+      if (elapsedSec >= STREAM_TRAFFIC_WARN_SEC && !streamTrafficWarned) {
+        streamTrafficWarned = true;
+        setMsg(ui.streamMsg, `全屏已持续播放 ${fmtElapsed(elapsedSec)}，流量随时间线性增长，不用时请及时停止。`, 'warn');
+      }
+    } else {
+      const rem = Math.max(0, Math.ceil(streamExpiresAtSec - getServerNowSec()));
+      ui.streamStateMeta.textContent = streamHasFirstFrame ? `直播中 · ${rem}s` : `等待推流 · ${rem}s`;
+      ui.streamCountdown.textContent = `剩余 ${rem}s`;
+      ui.streamCountdown.className = rem <= 15 ? 'stream-pill is-warn' : 'stream-pill';
+      if (rem <= 0) {
+        stopStream('已达定时上限，画面流已自动停止。', 'warn');
+        return;
+      }
+    }
+
+    if (!streamHasFirstFrame || streamFrameAtSec <= 0) {
+      ui.streamFrameAge.textContent = '等待代理推流…';
+      ui.streamFrameAge.className = 'stream-pill';
+      if (elapsedSec >= 8) {
+        ui.streamOverlayText.textContent = '等待代理推流…（请确认电脑端代理运行中且已开启 enable_stream）';
+      } else {
+        ui.streamOverlayText.textContent = '等待画面推流…';
+      }
+    } else {
+      const age = Math.max(0, getServerNowSec() - streamFrameAtSec);
+      if (age >= STREAM_FRAME_STALE_SEC) {
+        ui.streamFrameAge.textContent = `帧龄 ${age.toFixed(1)}s · 代理可能离线`;
+        ui.streamFrameAge.className = 'stream-pill is-warn';
+      } else {
+        ui.streamFrameAge.textContent = `帧龄 ${age.toFixed(1)}s`;
+        ui.streamFrameAge.className = 'stream-pill is-ok';
+      }
+    }
+  }
+
+  async function sendStreamKeepalive(fullscreen) {
+    if (!streamPlaying) return;
+    const gen = streamGeneration;
+    try {
+      const res = await apiFetch('./api/stream/control', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'keepalive', fullscreen: Boolean(fullscreen) }),
+      });
+      if (!streamPlaying || gen !== streamGeneration) return;
+      if (res.status === 401) {
+        stopStreamLocal('', '', true);
+        resetDashboardData();
+        showView('auth');
+        setMsg(ui.authMsg, '登录已过期，请重新输入口令。', 'warn');
+        return;
+      }
+      if (res.status === 404) {
+        stopStreamLocal('画面流已自动停止（到期或连接中断）。', 'warn', true);
+        return;
+      }
+      if (!res.ok) return;
+      const data = await res.json();
+      if (!streamPlaying || gen !== streamGeneration) return;
+      syncServerClock(data);
+      if (data && data.active === false) {
+        stopStreamLocal('画面流已自动停止。', 'warn', true);
+        return;
+      }
+      if (data && typeof data.expires_at === 'number' && data.expires_at > 0) {
+        streamExpiresAtSec = data.expires_at;
+      }
+      updateStreamHud();
+    } catch {
+      // 网络短暂抖动时忽略，下个 30s 周期继续续命
+    }
+  }
+
+  function enterStreamFullscreenMode() {
+    if (!streamPlaying) return;
+    const alreadyActive = streamFullscreen && streamKeepaliveTimer !== null;
+    streamFullscreen = true;
+    streamTrafficWarned = false;
+    updateFsButtonUi();
+    updateStreamHud();
+    if (alreadyActive) return;
+    if (streamKeepaliveTimer !== null) {
+      clearInterval(streamKeepaliveTimer);
+    }
+    sendStreamKeepalive(true);
+    streamKeepaliveTimer = setInterval(() => {
+      if (streamPlaying && streamFullscreen && !document.hidden) {
+        sendStreamKeepalive(true);
+      }
+    }, STREAM_KEEPALIVE_INTERVAL_MS);
+    setMsg(ui.streamMsg, '已进入全屏持续播放（退出全屏恢复 120s 倒计时）。', 'ok');
+  }
+
+  function handleStreamFullscreenChange() {
+    const inFs = isStreamInFullscreen();
+    updateFsButtonUi();
+    if (inFs) {
+      if (streamPlaying) {
+        enterStreamFullscreenMode();
+      }
+      return;
+    }
+    if (streamKeepaliveTimer !== null) {
+      clearInterval(streamKeepaliveTimer);
+      streamKeepaliveTimer = null;
+    }
+    if (streamFullscreen && streamPlaying) {
+      streamFullscreen = false;
+      sendStreamKeepalive(false);
+      updateStreamHud();
+      setMsg(ui.streamMsg, '已退出全屏，已恢复 120s 自动停止倒计时。', '');
+    } else {
+      streamFullscreen = false;
+    }
+  }
+
+  function requestStreamFullscreen() {
+    const reqFn = ui.streamContainer.requestFullscreen || ui.streamContainer.webkitRequestFullscreen;
+    if (typeof reqFn !== 'function') {
+      setMsg(ui.streamMsg, '当前浏览器不支持播放器全屏，已保持普通定时播放。', 'warn');
+      return;
+    }
+    try {
+      const result = reqFn.call(ui.streamContainer);
+      if (result && typeof result.catch === 'function') {
+        result.catch(() => {
+          setMsg(ui.streamMsg, '无法进入全屏（可能受浏览器限制），已保持普通定时播放。', 'warn');
+        });
+      }
+    } catch {
+      setMsg(ui.streamMsg, '无法进入全屏（可能受浏览器限制），已保持普通定时播放。', 'warn');
+    }
+  }
+
+  function exitStreamFullscreen() {
+    const exitFn = document.exitFullscreen || document.webkitExitFullscreen;
+    if (typeof exitFn !== 'function') return;
+    try {
+      const result = exitFn.call(document);
+      if (result && typeof result.catch === 'function') result.catch(() => {});
+    } catch {
+      // ignore
+    }
+  }
+
+  function scheduleNextFrame(delayMs, gen) {
+    if (streamTimer !== null) {
+      clearTimeout(streamTimer);
+      streamTimer = null;
+    }
+    if (!streamPlaying || gen !== streamGeneration || document.hidden) return;
+    streamTimer = setTimeout(() => {
+      streamTimer = null;
+      pollNextFrame(gen);
+    }, delayMs);
+  }
+
+  function applyStreamHeaders(headers) {
+    const seqRaw = headers.get('X-Stream-Seq');
+    if (seqRaw !== null && /^\d+$/.test(seqRaw.trim())) {
+      const parsedSeq = Number(seqRaw.trim());
+      if (Number.isSafeInteger(parsedSeq) && parsedSeq >= 0) {
+        streamSeq = parsedSeq;
+      }
+    }
+    const expRaw = headers.get('X-Stream-Expires-At');
+    if (expRaw !== null) {
+      const parsedExp = Number(expRaw.trim());
+      if (Number.isFinite(parsedExp) && parsedExp > 0) {
+        streamExpiresAtSec = parsedExp;
+      }
+    }
+    const frameAtRaw = headers.get('X-Stream-Frame-At');
+    if (frameAtRaw !== null) {
+      const parsedAt = Number(frameAtRaw.trim());
+      if (Number.isFinite(parsedAt) && parsedAt > 0) {
+        streamFrameAtSec = parsedAt;
+      }
+    }
+  }
+
+  async function pollNextFrame(gen) {
+    if (!streamPlaying || gen !== streamGeneration || document.hidden) return;
+    const ctrl = new AbortController();
+    streamFetchCtrl = ctrl;
+    const timeoutId = setTimeout(() => ctrl.abort(), STREAM_FETCH_TIMEOUT_MS);
+
+    try {
+      const res = await fetch(`./api/stream/frame?since=${encodeURIComponent(String(streamSeq))}`, {
+        method: 'GET',
+        headers: { 'X-AALC-UI': '1' },
+        credentials: 'same-origin',
+        cache: 'no-store',
+        signal: ctrl.signal,
+      });
+      if (!streamPlaying || gen !== streamGeneration) return;
+
+      if (res.status === 401) {
+        stopStreamLocal('', '', true);
+        resetDashboardData();
+        showView('auth');
+        setMsg(ui.authMsg, '登录已过期，请重新输入口令。', 'warn');
+        return;
+      }
+      if (res.status === 404) {
+        stopStreamLocal('画面流已自动停止（到期或连接中断）。', 'warn', true);
+        return;
+      }
+      if (res.status === 429) {
+        streamConsecErrors += 1;
+        if (streamConsecErrors >= STREAM_MAX_CONSEC_ERRORS) {
+          stopStream('拉帧被限流且连续重试失败，已自动停止。', 'bad');
+          return;
+        }
+        const retrySec = Number(res.headers.get('Retry-After') || '2');
+        const waitMs = Math.max(1500, Math.min(5000, Number.isFinite(retrySec) ? retrySec * 1000 : 2000));
+        setMsg(ui.streamMsg, '拉帧频率受限，稍后自动重试…', 'warn');
+        scheduleNextFrame(waitMs, gen);
+        return;
+      }
+      if (res.status === 204) {
+        applyStreamHeaders(res.headers);
+        streamConsecErrors = 0;
+        if (!streamHasFirstFrame) {
+          ui.streamOverlay.classList.remove('hidden');
+        }
+        updateStreamHud();
+        scheduleNextFrame(STREAM_POLL_MS, gen);
+        return;
+      }
+      if (!res.ok) {
+        throw new Error(`HTTP_${res.status}`);
+      }
+      const ctype = (res.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+      if (ctype !== 'image/jpeg') {
+        throw new Error('INVALID_CONTENT_TYPE');
+      }
+
+      const blob = await res.blob();
+      if (!streamPlaying || gen !== streamGeneration) return;
+
+      applyStreamHeaders(res.headers);
+      streamConsecErrors = 0;
+      const hadErrorMsg = ui.streamMsg.classList.contains('warn') && ui.streamMsg.textContent.startsWith('拉帧重试');
+      if (hadErrorMsg) setMsg(ui.streamMsg, '');
+
+      const nextUrl = URL.createObjectURL(blob);
+      const oldUrl = streamBlobUrl;
+      if (streamPendingRevokeUrl) {
+        URL.revokeObjectURL(streamPendingRevokeUrl);
+        streamPendingRevokeUrl = null;
+      }
+      streamPendingRevokeUrl = oldUrl;
+      streamBlobUrl = nextUrl;
+
+      const onDone = () => {
+        if (oldUrl && streamPendingRevokeUrl === oldUrl) {
+          URL.revokeObjectURL(oldUrl);
+          streamPendingRevokeUrl = null;
+        }
+      };
+      // 用 onload/onerror 赋值而非 addEventListener，避免全屏长播时监听器逐帧累积
+      ui.streamImg.onload = onDone;
+      ui.streamImg.onerror = onDone;
+      ui.streamImg.src = nextUrl;
+      ui.streamImg.classList.remove('hidden');
+      ui.streamPlaceholder.classList.add('hidden');
+      ui.streamOverlay.classList.add('hidden');
+      streamHasFirstFrame = true;
+
+      updateStreamHud();
+      scheduleNextFrame(STREAM_POLL_MS, gen);
+    } catch (err) {
+      if (!streamPlaying || gen !== streamGeneration) return;
+      streamConsecErrors += 1;
+      if (streamConsecErrors >= STREAM_MAX_CONSEC_ERRORS) {
+        stopStream('连续拉帧失败，已自动停止播放。', 'bad');
+        return;
+      }
+      const backoff = Math.min(4000, STREAM_POLL_MS * (2 ** (streamConsecErrors - 1)));
+      setMsg(ui.streamMsg, `拉帧重试中（${streamConsecErrors}/${STREAM_MAX_CONSEC_ERRORS}）…`, 'warn');
+      scheduleNextFrame(backoff, gen);
+    } finally {
+      clearTimeout(timeoutId);
+      if (streamFetchCtrl === ctrl) {
+        streamFetchCtrl = null;
+      }
+    }
+  }
+
+  async function startStream() {
+    if (streamPlaying || streamStarting) return;
+    const gen = ++streamGeneration;
+    streamStarting = true;
+    ui.streamPlayBtn.disabled = true;
+    ui.streamBigPlayBtn.disabled = true;
+    setBtnBusy(ui.streamPlayBtn, true);
+    ui.streamStateMeta.textContent = '正在启动…';
+    setMsg(ui.streamMsg, '正在开启实时画面…');
+
+    try {
+      const res = await apiFetch('./api/stream/control', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'start' }),
+      });
+      if (gen !== streamGeneration) return;
+      if (res.status === 503) {
+        stopStreamLocal('', '', true);
+        showView('unconfigured');
+        return;
+      }
+      if (res.status === 401) {
+        stopStreamLocal('', '', true);
+        resetDashboardData();
+        showView('auth');
+        setMsg(ui.authMsg, '登录已过期，请重新输入口令。', 'warn');
+        return;
+      }
+      if (res.status === 429) {
+        stopStreamLocal('操作过于频繁，请稍后再试。', 'warn', true);
+        return;
+      }
+      const data = await res.json();
+      if (gen !== streamGeneration) return;
+      if (!res.ok || !data.ok) {
+        stopStreamLocal(`启动失败：${data.error || '未知错误'}`, 'bad', true);
+        return;
+      }
+
+      syncServerClock(data);
+      streamStarting = false;
+      streamPlaying = true;
+      streamStartedAtMs = Date.now();
+      streamExpiresAtSec = typeof data.expires_at === 'number' && data.expires_at > 0
+        ? data.expires_at
+        : getServerNowSec() + 120;
+      streamSeq = 0;
+      streamFrameAtSec = 0;
+      streamHasFirstFrame = false;
+      streamConsecErrors = 0;
+      streamTrafficWarned = false;
+
+      ui.streamPlaceholder.classList.add('hidden');
+      ui.streamOverlayText.textContent = '等待画面推流…';
+      ui.streamOverlay.classList.remove('hidden');
+      ui.streamPlayBtn.classList.add('hidden');
+      ui.streamPlayBtn.disabled = false;
+      setBtnBusy(ui.streamPlayBtn, false);
+      ui.streamBigPlayBtn.disabled = false;
+      ui.streamStopBtn.classList.remove('hidden');
+
+      setMsg(ui.streamMsg, '已开启实时流，等待电脑端代理推送画面（≤ 2s 启动）。');
+
+      if (isStreamInFullscreen()) {
+        enterStreamFullscreenMode();
+      } else {
+        updateStreamHud();
+      }
+
+      if (streamTickTimer !== null) clearInterval(streamTickTimer);
+      streamTickTimer = setInterval(updateStreamHud, 500);
+      scheduleNextFrame(0, gen);
+    } catch (err) {
+      if (gen !== streamGeneration) return;
+      stopStreamLocal(
+        isTimeoutError(err) ? '启动超时，请检查网络后重试。' : '启动失败，请检查网络连接。',
+        'bad',
+        true
+      );
+    }
+  }
+
   async function handleLogout() {
+    if (streamPlaying || streamStarting) {
+      sendStreamStopBeacon();
+      stopStreamLocal('', '', true);
+    }
     try {
       await apiFetch('./api/logout', { method: 'POST' });
     } catch {
@@ -1036,6 +1606,23 @@
     }
   });
 
+  ui.streamBigPlayBtn.addEventListener('click', startStream);
+  ui.streamPlayBtn.addEventListener('click', startStream);
+  ui.streamStopBtn.addEventListener('click', () => stopStream());
+  ui.streamFsBtn.addEventListener('click', () => {
+    if (isStreamInFullscreen()) {
+      exitStreamFullscreen();
+      return;
+    }
+    // 同步调用 requestFullscreen 以保留浏览器用户手势授权
+    requestStreamFullscreen();
+    if (!streamPlaying && !streamStarting) {
+      startStream();
+    }
+  });
+  document.addEventListener('fullscreenchange', handleStreamFullscreenChange);
+  document.addEventListener('webkitfullscreenchange', handleStreamFullscreenChange);
+
   ui.loadShotBtn.addEventListener('click', loadScreenshot);
   ui.clearShotBtn.addEventListener('click', () => {
     clearShotView('画面已收起。点击「加载最新截图」可随时重新获取。', true);
@@ -1045,15 +1632,25 @@
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
       stopPolling();
+      if (streamPlaying || streamStarting) {
+        sendStreamStopBeacon();
+        stopStreamLocal('页面已隐藏，实时画面已自动停止。', '', false);
+      }
     } else if (activeView === 'app') {
       refreshStatus(false);
     }
   });
 
-  window.addEventListener('pagehide', () => {
+  const handlePageUnload = () => {
+    if (streamPlaying || streamStarting) {
+      sendStreamStopBeacon();
+      stopStreamLocal('', '', false);
+    }
     cancelShotCollapse();
     revokeBlobUrl();
-  });
+  };
+  window.addEventListener('pagehide', handlePageUnload);
+  window.addEventListener('beforeunload', handlePageUnload);
 
   checkSession();
 })();

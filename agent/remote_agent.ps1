@@ -11,7 +11,7 @@ if ([Enum]::IsDefined([Net.SecurityProtocolType], "Tls13")) {
 Add-Type -AssemblyName System.Drawing -ErrorAction SilentlyContinue
 Add-Type -AssemblyName System.Windows.Forms -ErrorAction SilentlyContinue
 
-$AgentVersion = "1.1.0"
+$AgentVersion = "1.2.0"
 $AllowedActions = @("start", "stop", "restart_aalc", "rescue_all", "screenshot")
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $SettingsPath = Join-Path $ScriptDir "remote_settings.json"
@@ -71,6 +71,11 @@ $pollSec = Clamp-Int (Get-CfgValue $cfg "poll_seconds" 10) 5 300 10
 $stallMinutes = Clamp-Int (Get-CfgValue $cfg "stall_minutes" 8) 2 120 8
 $enableShot = [bool](Get-CfgValue $cfg "enable_screenshot" $true)
 $maxShotBytes = Clamp-Int (Get-CfgValue $cfg "max_screenshot_bytes" 358400) 32768 358400 358400
+$enableStream = [bool](Get-CfgValue $cfg "enable_stream" $true)
+$effectiveEnableStream = ($enableShot -and $enableStream)
+$maxStreamFrameBytes = Clamp-Int (Get-CfgValue $cfg "max_stream_frame_bytes" 204800) 32768 204800 204800
+$streamFps = Clamp-Int (Get-CfgValue $cfg "stream_fps" 3) 1 4 3
+$streamFrameIntervalMs = [int][math]::Max(260, [math]::Round(1000.0 / $streamFps))
 $autoRescue = [bool](Get-CfgValue $cfg "auto_rescue_enabled" $false)
 $allowRemoteToggle = [bool](Get-CfgValue $cfg "allow_remote_auto_rescue_toggle" $true)
 $autoRescueMin = Clamp-Int (Get-CfgValue $cfg "auto_rescue_minutes" 15) 5 240 15
@@ -118,6 +123,11 @@ $lastCmdResult = $null
 $lastAutoRescueAt = [DateTime]::MinValue
 $autoRescueConsecutive = 0
 $autoRescueTripped = $false
+
+$script:streamActive = $false
+$script:streamExpiresLocal = [DateTime]::MinValue
+$script:lastDesiredErrLogAt = [DateTime]::MinValue
+$script:lastFrameErrLogAt = [DateTime]::MinValue
 
 function Sanitize-LogLine([string]$Line) {
     if ([string]::IsNullOrEmpty($Line)) { return "" }
@@ -306,8 +316,11 @@ function Test-JpegBytes([byte[]]$Bytes) {
     )
 }
 
-function Upload-Screenshot() {
-    if (-not $enableShot) { return @{ ok = $false; message = "本地配置已禁用截图功能" } }
+function Capture-ScreenJpegBytes {
+    param(
+        [int]$MaxWidth = 960,
+        [int]$MaxBytes = 358400
+    )
     $bmp = $null; $g = $null
     try {
         $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
@@ -319,17 +332,19 @@ function Upload-Screenshot() {
             Where-Object { $_.MimeType -eq "image/jpeg" } |
             Select-Object -First 1
         if ($null -eq $codec) {
-            return @{ ok = $false; message = "系统缺少 JPEG 编码器" }
+            return @{ ok = $false; bytes = $null; message = "系统缺少 JPEG 编码器" }
         }
 
         $ladder = @(
-            @{ maxW = 960; quality = 58L },
-            @{ maxW = 960; quality = 45L },
-            @{ maxW = 800; quality = 40L },
-            @{ maxW = 640; quality = 32L }
+            @{ maxW = $MaxWidth; quality = 58L },
+            @{ maxW = $MaxWidth; quality = 45L },
+            @{ maxW = [math]::Min($MaxWidth, 800); quality = 40L },
+            @{ maxW = [math]::Min($MaxWidth, 640); quality = 32L }
         )
+        if ($MaxBytes -le 204800) {
+            $ladder += @{ maxW = [math]::Min($MaxWidth, 480); quality = 28L }
+        }
 
-        $chosenBytes = $null
         foreach ($step in $ladder) {
             $scaled = $null; $g2 = $null; $encParams = $null; $encParam = $null; $ms = $null
             try {
@@ -342,14 +357,13 @@ function Upload-Screenshot() {
                 $g2.DrawImage($bmp, 0, 0, $newW, $newH)
 
                 $encParams = New-Object System.Drawing.Imaging.EncoderParameters(1)
-                $encParam = New-Object System.Drawing.Imaging.EncoderParameter([System.Drawing.Imaging.Encoder]::Quality, $step.quality)
+                $encParam = New-Object System.Drawing.Imaging.EncoderParameter([System.Drawing.Imaging.Encoder]::Quality, [long]$step.quality)
                 $encParams.Param[0] = $encParam
                 $ms = New-Object System.IO.MemoryStream
                 $scaled.Save($ms, $codec, $encParams)
                 $candidate = $ms.ToArray()
-                if ($candidate.Length -le $maxShotBytes -and (Test-JpegBytes $candidate)) {
-                    $chosenBytes = $candidate
-                    break
+                if ($candidate.Length -le $MaxBytes -and (Test-JpegBytes $candidate)) {
+                    return @{ ok = $true; bytes = $candidate; message = "ok" }
                 }
             } finally {
                 if ($g2) { $g2.Dispose() }
@@ -360,18 +374,101 @@ function Upload-Screenshot() {
             }
         }
 
-        if ($null -eq $chosenBytes) {
-            return @{ ok = $false; message = "压缩后仍超过体积上限 ($([math]::Round($maxShotBytes / 1024)) KB)，已放弃上传" }
-        }
-
-        $shotHeaders = @{ "Authorization" = "Bearer $token"; "Content-Type" = "image/jpeg" }
-        Invoke-RestMethod -Uri "$baseUrl/api/screenshot" -Method Post -Headers $shotHeaders -Body $chosenBytes -TimeoutSec 15 -MaximumRedirection 0 | Out-Null
-        return @{ ok = $true; message = "截图已上传 ($([math]::Round($chosenBytes.Length / 1024)) KB)" }
+        return @{ ok = $false; bytes = $null; message = "压缩后仍超过体积上限 ($([math]::Round($MaxBytes / 1024)) KB)" }
     } catch {
-        return @{ ok = $false; message = "截图上传失败: $($_.Exception.Message)" }
+        return @{ ok = $false; bytes = $null; message = "抓屏失败: $($_.Exception.Message)" }
     } finally {
         if ($g) { $g.Dispose() }
         if ($bmp) { $bmp.Dispose() }
+    }
+}
+
+function Upload-Screenshot() {
+    if (-not $script:enableShot) { return @{ ok = $false; message = "本地配置已禁用截图功能" } }
+    $cap = Capture-ScreenJpegBytes -MaxWidth 960 -MaxBytes $script:maxShotBytes
+    if (-not $cap.ok) {
+        return @{ ok = $false; message = "$($cap.message)，已放弃上传" }
+    }
+    try {
+        $chosenBytes = [byte[]]$cap.bytes
+        $shotHeaders = @{ "Authorization" = "Bearer $script:token"; "Content-Type" = "image/jpeg" }
+        Invoke-RestMethod -Uri "$script:baseUrl/api/screenshot" -Method Post -Headers $shotHeaders -Body $chosenBytes -TimeoutSec 15 -MaximumRedirection 0 | Out-Null
+        return @{ ok = $true; message = "截图已上传 ($([math]::Round($chosenBytes.Length / 1024)) KB)" }
+    } catch {
+        return @{ ok = $false; message = "截图上传失败: $($_.Exception.Message)" }
+    }
+}
+
+function Apply-StreamDesired($Desired) {
+    if ($null -eq $Desired) { return }
+    $activeProp = $Desired.PSObject.Properties["active"]
+    if ($null -eq $activeProp -or $null -eq $activeProp.Value) { return }
+    $isActive = [bool]$activeProp.Value
+    $remSec = [double](Get-CfgValue $Desired "remaining_sec" 0)
+    $isFs = [bool](Get-CfgValue $Desired "fullscreen" $false)
+    $wasActive = $script:streamActive
+
+    if ($isActive -and $remSec -gt 0 -and $script:effectiveEnableStream) {
+        $script:streamActive = $true
+        $script:streamExpiresLocal = [DateTime]::UtcNow.AddSeconds($remSec)
+        if (-not $wasActive) {
+            $modeText = if ($isFs) { "全屏持续" } else { "定时 $([int][math]::Ceiling($remSec))s" }
+            Write-Host "[$(Get-Date -Format 'HH:mm:ss')] 画面推流已启动 ($modeText, ${script:streamFps}fps)" -ForegroundColor Cyan
+        }
+    } else {
+        $script:streamActive = $false
+        $script:streamExpiresLocal = [DateTime]::MinValue
+        if ($wasActive) {
+            Write-Host "[$(Get-Date -Format 'HH:mm:ss')] 画面推流已停止" -ForegroundColor DarkGray
+        }
+    }
+}
+
+function Poll-StreamDesired() {
+    if (-not $script:effectiveEnableStream) { return }
+    try {
+        $desiredHeaders = @{ "Authorization" = "Bearer $script:token" }
+        $resp = Invoke-RestMethod -Uri "$script:baseUrl/api/stream/desired" -Method Get -Headers $desiredHeaders -TimeoutSec 5 -MaximumRedirection 0
+        Apply-StreamDesired $resp
+    } catch {
+        if (([DateTime]::UtcNow - $script:lastDesiredErrLogAt).TotalSeconds -ge 30) {
+            $script:lastDesiredErrLogAt = [DateTime]::UtcNow
+            Write-Host "[$(Get-Date -Format 'HH:mm:ss')] 查询推流状态失败（已节流）: $($_.Exception.Message)" -ForegroundColor Yellow
+        }
+    }
+}
+
+function Push-StreamFrame() {
+    if (-not $script:effectiveEnableStream -or -not $script:streamActive) { return }
+    if ([DateTime]::UtcNow -ge $script:streamExpiresLocal) {
+        $script:streamActive = $false
+        $script:streamExpiresLocal = [DateTime]::MinValue
+        Write-Host "[$(Get-Date -Format 'HH:mm:ss')] 画面推流已到期停止" -ForegroundColor DarkGray
+        return
+    }
+    $cap = Capture-ScreenJpegBytes -MaxWidth 960 -MaxBytes $script:maxStreamFrameBytes
+    if (-not $cap.ok) {
+        if (([DateTime]::UtcNow - $script:lastFrameErrLogAt).TotalSeconds -ge 15) {
+            $script:lastFrameErrLogAt = [DateTime]::UtcNow
+            Write-Host "[$(Get-Date -Format 'HH:mm:ss')] 推流抓帧跳过（已节流）: $($cap.message)" -ForegroundColor Yellow
+        }
+        return
+    }
+    try {
+        $frameBytes = [byte[]]$cap.bytes
+        $frameHeaders = @{ "Authorization" = "Bearer $script:token"; "Content-Type" = "image/jpeg" }
+        $resp = Invoke-RestMethod -Uri "$script:baseUrl/api/stream/frame" -Method Post -Headers $frameHeaders -Body $frameBytes -TimeoutSec 5 -MaximumRedirection 0
+        if ($null -ne $resp) {
+            $desiredObj = Get-CfgValue $resp "desired" $null
+            if ($null -ne $desiredObj) {
+                Apply-StreamDesired $desiredObj
+            }
+        }
+    } catch {
+        if (([DateTime]::UtcNow - $script:lastFrameErrLogAt).TotalSeconds -ge 15) {
+            $script:lastFrameErrLogAt = [DateTime]::UtcNow
+            Write-Host "[$(Get-Date -Format 'HH:mm:ss')] 推流帧上传失败（已节流）: $($_.Exception.Message)" -ForegroundColor Yellow
+        }
     }
 }
 
@@ -389,147 +486,186 @@ function Invoke-WhitelistCommand([string]$Action) {
 Write-Host "=====================================================" -ForegroundColor Cyan
 Write-Host "  AALC 远程遥控代理 v$AgentVersion (建议放在 admin 桌面运行)" -ForegroundColor Cyan
 Write-Host "  上报地址: $baseUrl" -ForegroundColor Gray
-Write-Host "  轮询间隔: ${pollSec}s | 截图: $enableShot | 自动重救: $autoRescue (允许远程切换: $allowRemoteToggle)" -ForegroundColor Gray
+Write-Host "  轮询间隔: ${pollSec}s | 截图: $enableShot | 画面流: $effectiveEnableStream (${streamFps}fps, 上限 $([math]::Round($maxStreamFrameBytes / 1024))KB) | 自动重救: $autoRescue (允许远程切换: $allowRemoteToggle)" -ForegroundColor Gray
 Write-Host "=====================================================" -ForegroundColor Cyan
 Write-Host ""
 
+$nextReportAt = [DateTime]::UtcNow
+$nextDesiredAt = [DateTime]::UtcNow
+$nextFrameAt = [DateTime]::UtcNow
+
 while ($true) {
-    try {
-        $aalcProcs = @(Get-AalcProcesses)
-        $gameProcs = @(Get-Process -Name "LimbusCompany" -ErrorAction SilentlyContinue)
-        $aalcRunning = $aalcProcs.Count -gt 0
-        $gameRunning = $gameProcs.Count -gt 0
+    $nowUtc = [DateTime]::UtcNow
 
-        $cfgText = Read-SharedText $configPath
-        $stats = Parse-ConfigStats -Text $cfgText -TeamId $teamId
-
-        $logAgeSec = -1
-        $logUpdatedAt = ""
-        if (Test-Path -LiteralPath $logPath) {
-            try {
-                $li = Get-Item -LiteralPath $logPath -ErrorAction Stop
-                $logUpdatedAt = $li.LastWriteTime.ToString("HH:mm:ss")
-                $age = ((Get-Date) - $li.LastWriteTime).TotalSeconds
-                $logAgeSec = [math]::Max(0, [int][math]::Round($age))
-            } catch {}
-        }
-        $stalled = ($aalcRunning -and $logAgeSec -ge ($stallMinutes * 60))
-
-        # Reset auto-rescue breaker once logs resume moving
-        if ($logAgeSec -ge 0 -and $logAgeSec -lt ($stallMinutes * 60)) {
-            $autoRescueConsecutive = 0
-            $autoRescueTripped = $false
-        }
-
-        # Optional auto-rescue (disabled by default, cooldown + consecutive circuit breaker)
-        if ($autoRescue -and -not $autoRescueTripped -and $aalcRunning -and $logAgeSec -ge ($autoRescueMin * 60)) {
-            if (((Get-Date) - $lastAutoRescueAt).TotalMinutes -ge $autoRescueCooldownMin) {
-                $autoRescueConsecutive += 1
-                $lastAutoRescueAt = Get-Date
-                if ($autoRescueConsecutive -gt $maxAutoRescue) {
-                    $autoRescueTripped = $true
-                    Write-Host "[$(Get-Date -Format 'HH:mm:ss')] 自动重救达到连续上限 ($maxAutoRescue 次)，已熔断暂停。" -ForegroundColor Red
-                    $lastCmdResult = @{
-                        action = "auto_rescue"
-                        ok = $false
-                        message = "已达连续上限 ($maxAutoRescue 次)，已自动熔断暂停"
-                        at = (Get-Date -Format 'HH:mm:ss')
-                    }
-                } else {
-                    Write-Host "[$(Get-Date -Format 'HH:mm:ss')] 触发自动重救 #$autoRescueConsecutive/$maxAutoRescue (日志卡顿 $([math]::Round($logAgeSec / 60, 1)) 分钟)" -ForegroundColor Yellow
-                    $rRes = Invoke-WhitelistCommand "rescue_all"
-                    $lastCmdResult = @{
-                        action = "auto_rescue"
-                        ok = [bool]$rRes.ok
-                        message = "#$autoRescueConsecutive/$maxAutoRescue $($rRes.message)"
-                        at = (Get-Date -Format 'HH:mm:ss')
-                    }
-                }
-            }
-        }
-
-        $payload = @{
-            aalc_running = $aalcRunning
-            game_running = $gameRunning
-            aalc_mem_mb = Get-MemMB $aalcProcs
-            game_mem_mb = Get-MemMB $gameProcs
-            hard_mirror = [bool]$stats.hard_mirror
-            target_count = [int]$stats.target_count
-            normal_count = [int]$stats.normal_count
-            hard_count = [int]$stats.hard_count
-            avg_sec = [double]$stats.avg_sec
-            recent_times = @($stats.recent_times)
-            log_age_sec = $logAgeSec
-            log_updated_at = $logUpdatedAt
-            stalled = $stalled
-            log_tail = @(Read-LogTail -Path $logPath -MaxLines 10)
-            auto_rescue_enabled = $autoRescue
-            auto_rescue_tripped = $autoRescueTripped
-            allow_remote_auto_rescue_toggle = $allowRemoteToggle
-            agent_version = $AgentVersion
-            last_command_result = $lastCmdResult
-        } | ConvertTo-Json -Depth 4 -Compress
-
-        $bodyBytes = [System.Text.Encoding]::UTF8.GetBytes($payload)
-        $postHeaders = @{ "Authorization" = "Bearer $token"; "Content-Type" = "application/json; charset=utf-8" }
-        $resp = Invoke-RestMethod -Uri "$baseUrl/api/report" -Method Post -Headers $postHeaders -Body $bodyBytes -TimeoutSec 12 -MaximumRedirection 0
-
-        $statusTag = if ($stalled) { "疑似卡死" } elseif ($aalcRunning) { "运行中" } else { "待机" }
-        Write-Host "[$(Get-Date -Format 'HH:mm:ss')] 已上报 | $statusTag | 日志距今 ${logAgeSec}s" -ForegroundColor DarkGray
-
-        # Sync remote auto_rescue toggle if allowed locally
-        if ($allowRemoteToggle -and $null -ne $resp -and $null -ne $resp.config) {
-            $remoteARProp = $resp.config.PSObject.Properties["auto_rescue_enabled"]
-            if ($null -ne $remoteARProp -and $null -ne $remoteARProp.Value) {
-                $remoteAR = [bool]$remoteARProp.Value
-                if ($remoteAR -ne $autoRescue) {
-                    $autoRescue = $remoteAR
-                    $autoRescueConsecutive = 0
-                    $autoRescueTripped = $false
-                    Write-Host "[$(Get-Date -Format 'HH:mm:ss')] 自动重救开关已同步为: $autoRescue" -ForegroundColor Magenta
-                }
-            }
-        }
-
-        # Validate command with strict whitelist + session/seq anti-replay + expiration
-        if ($null -ne $resp -and $null -ne $resp.command) {
-            $cmd = $resp.command
-            $respSid = [string](Get-CfgValue $resp "session_id" "")
-            $serverTime = [double](Get-CfgValue $resp "server_time" 0)
-            $cmdSid = [string](Get-CfgValue $cmd "session_id" "")
-            $cmdSeq = [int](Get-CfgValue $cmd "seq" 0)
-            $cmdExpires = [double](Get-CfgValue $cmd "expires_at" 0)
-            $action = [string](Get-CfgValue $cmd "action" "")
-
-            $validSid = ($cmdSid -match '^[a-f0-9]{16,32}$' -and ($respSid -eq "" -or $cmdSid -eq $respSid))
-            $notExpired = ($cmdExpires -gt 0 -and ($serverTime -le 0 -or $serverTime -le $cmdExpires))
-            $notReplay = ($cmdSeq -gt 0 -and -not ($cmdSid -eq $lastSessionId -and $cmdSeq -le $lastSeq))
-            $inWhitelist = ($AllowedActions -ccontains $action)
-
-            if (-not ($validSid -and $notExpired -and $notReplay -and $inWhitelist)) {
-                Write-Host "[$(Get-Date -Format 'HH:mm:ss')] 已丢弃无效/过期/重放指令" -ForegroundColor Yellow
-            } else {
-                $lastSessionId = $cmdSid
-                $lastSeq = $cmdSeq
-                Write-Host "[$(Get-Date -Format 'HH:mm:ss')] 执行远程指令: $action (#$cmdSeq)" -ForegroundColor Cyan
-                $execRes = Invoke-WhitelistCommand $action
-                $okFlag = [bool]$execRes.ok
-                $msgText = [string]$execRes.message
-                $color = if ($okFlag) { "Green" } else { "Red" }
-                Write-Host "[$(Get-Date -Format 'HH:mm:ss')] 执行结果: $msgText" -ForegroundColor $color
-                $lastCmdResult = @{
-                    session_id = $cmdSid
-                    seq = $cmdSeq
-                    action = $action
-                    ok = $okFlag
-                    message = $msgText
-                    at = (Get-Date -Format 'HH:mm:ss')
-                }
-            }
-        }
-    } catch {
-        Write-Host "[$(Get-Date -Format 'HH:mm:ss')] 上报失败（容器休眠或网络抖动，下轮自动重试）: $($_.Exception.Message)" -ForegroundColor Yellow
+    if ($script:streamActive -and $nowUtc -ge $script:streamExpiresLocal) {
+        $script:streamActive = $false
+        $script:streamExpiresLocal = [DateTime]::MinValue
+        Write-Host "[$(Get-Date -Format 'HH:mm:ss')] 画面推流已到期停止" -ForegroundColor DarkGray
     }
 
-    Start-Sleep -Seconds $pollSec
+    if ($nowUtc -ge $nextReportAt) {
+        try {
+            $aalcProcs = @(Get-AalcProcesses)
+            $gameProcs = @(Get-Process -Name "LimbusCompany" -ErrorAction SilentlyContinue)
+            $aalcRunning = $aalcProcs.Count -gt 0
+            $gameRunning = $gameProcs.Count -gt 0
+
+            $cfgText = Read-SharedText $configPath
+            $stats = Parse-ConfigStats -Text $cfgText -TeamId $teamId
+
+            $logAgeSec = -1
+            $logUpdatedAt = ""
+            if (Test-Path -LiteralPath $logPath) {
+                try {
+                    $li = Get-Item -LiteralPath $logPath -ErrorAction Stop
+                    $logUpdatedAt = $li.LastWriteTime.ToString("HH:mm:ss")
+                    $age = ((Get-Date) - $li.LastWriteTime).TotalSeconds
+                    $logAgeSec = [math]::Max(0, [int][math]::Round($age))
+                } catch {}
+            }
+            $stalled = ($aalcRunning -and $logAgeSec -ge ($stallMinutes * 60))
+
+            # Reset auto-rescue breaker once logs resume moving
+            if ($logAgeSec -ge 0 -and $logAgeSec -lt ($stallMinutes * 60)) {
+                $autoRescueConsecutive = 0
+                $autoRescueTripped = $false
+            }
+
+            # Optional auto-rescue (disabled by default, cooldown + consecutive circuit breaker)
+            if ($autoRescue -and -not $autoRescueTripped -and $aalcRunning -and $logAgeSec -ge ($autoRescueMin * 60)) {
+                if (((Get-Date) - $lastAutoRescueAt).TotalMinutes -ge $autoRescueCooldownMin) {
+                    $autoRescueConsecutive += 1
+                    $lastAutoRescueAt = Get-Date
+                    if ($autoRescueConsecutive -gt $maxAutoRescue) {
+                        $autoRescueTripped = $true
+                        Write-Host "[$(Get-Date -Format 'HH:mm:ss')] 自动重救达到连续上限 ($maxAutoRescue 次)，已熔断暂停。" -ForegroundColor Red
+                        $lastCmdResult = @{
+                            action = "auto_rescue"
+                            ok = $false
+                            message = "已达连续上限 ($maxAutoRescue 次)，已自动熔断暂停"
+                            at = (Get-Date -Format 'HH:mm:ss')
+                        }
+                    } else {
+                        Write-Host "[$(Get-Date -Format 'HH:mm:ss')] 触发自动重救 #$autoRescueConsecutive/$maxAutoRescue (日志卡顿 $([math]::Round($logAgeSec / 60, 1)) 分钟)" -ForegroundColor Yellow
+                        $rRes = Invoke-WhitelistCommand "rescue_all"
+                        $lastCmdResult = @{
+                            action = "auto_rescue"
+                            ok = [bool]$rRes.ok
+                            message = "#$autoRescueConsecutive/$maxAutoRescue $($rRes.message)"
+                            at = (Get-Date -Format 'HH:mm:ss')
+                        }
+                    }
+                }
+            }
+
+            $payload = @{
+                aalc_running = $aalcRunning
+                game_running = $gameRunning
+                aalc_mem_mb = Get-MemMB $aalcProcs
+                game_mem_mb = Get-MemMB $gameProcs
+                hard_mirror = [bool]$stats.hard_mirror
+                target_count = [int]$stats.target_count
+                normal_count = [int]$stats.normal_count
+                hard_count = [int]$stats.hard_count
+                avg_sec = [double]$stats.avg_sec
+                recent_times = @($stats.recent_times)
+                log_age_sec = $logAgeSec
+                log_updated_at = $logUpdatedAt
+                stalled = $stalled
+                log_tail = @(Read-LogTail -Path $logPath -MaxLines 10)
+                auto_rescue_enabled = $autoRescue
+                auto_rescue_tripped = $autoRescueTripped
+                allow_remote_auto_rescue_toggle = $allowRemoteToggle
+                agent_version = $AgentVersion
+                last_command_result = $lastCmdResult
+            } | ConvertTo-Json -Depth 4 -Compress
+
+            $bodyBytes = [System.Text.Encoding]::UTF8.GetBytes($payload)
+            $postHeaders = @{ "Authorization" = "Bearer $token"; "Content-Type" = "application/json; charset=utf-8" }
+            $resp = Invoke-RestMethod -Uri "$baseUrl/api/report" -Method Post -Headers $postHeaders -Body $bodyBytes -TimeoutSec 12 -MaximumRedirection 0
+
+            $statusTag = if ($stalled) { "疑似卡死" } elseif ($aalcRunning) { "运行中" } else { "待机" }
+            Write-Host "[$(Get-Date -Format 'HH:mm:ss')] 已上报 | $statusTag | 日志距今 ${logAgeSec}s" -ForegroundColor DarkGray
+
+            # Sync remote auto_rescue toggle and stream desired (fallback channel; old-server safe)
+            $cfgObj = Get-CfgValue $resp "config" $null
+            if ($null -ne $cfgObj) {
+                if ($allowRemoteToggle) {
+                    $remoteARProp = $cfgObj.PSObject.Properties["auto_rescue_enabled"]
+                    if ($null -ne $remoteARProp -and $null -ne $remoteARProp.Value) {
+                        $remoteAR = [bool]$remoteARProp.Value
+                        if ($remoteAR -ne $autoRescue) {
+                            $autoRescue = $remoteAR
+                            $autoRescueConsecutive = 0
+                            $autoRescueTripped = $false
+                            Write-Host "[$(Get-Date -Format 'HH:mm:ss')] 自动重救开关已同步为: $autoRescue" -ForegroundColor Magenta
+                        }
+                    }
+                }
+                $streamCfg = Get-CfgValue $cfgObj "stream" $null
+                if ($null -ne $streamCfg) {
+                    Apply-StreamDesired $streamCfg
+                }
+            }
+
+            # Validate command with strict whitelist + session/seq anti-replay + expiration
+            $cmd = Get-CfgValue $resp "command" $null
+            if ($null -ne $cmd) {
+                $respSid = [string](Get-CfgValue $resp "session_id" "")
+                $serverTime = [double](Get-CfgValue $resp "server_time" 0)
+                $cmdSid = [string](Get-CfgValue $cmd "session_id" "")
+                $cmdSeq = [int](Get-CfgValue $cmd "seq" 0)
+                $cmdExpires = [double](Get-CfgValue $cmd "expires_at" 0)
+                $action = [string](Get-CfgValue $cmd "action" "")
+
+                $validSid = ($cmdSid -match '^[a-f0-9]{16,32}$' -and ($respSid -eq "" -or $cmdSid -eq $respSid))
+                $notExpired = ($cmdExpires -gt 0 -and ($serverTime -le 0 -or $serverTime -le $cmdExpires))
+                $notReplay = ($cmdSeq -gt 0 -and -not ($cmdSid -eq $lastSessionId -and $cmdSeq -le $lastSeq))
+                $inWhitelist = ($AllowedActions -ccontains $action)
+
+                if (-not ($validSid -and $notExpired -and $notReplay -and $inWhitelist)) {
+                    Write-Host "[$(Get-Date -Format 'HH:mm:ss')] 已丢弃无效/过期/重放指令" -ForegroundColor Yellow
+                } else {
+                    $lastSessionId = $cmdSid
+                    $lastSeq = $cmdSeq
+                    Write-Host "[$(Get-Date -Format 'HH:mm:ss')] 执行远程指令: $action (#$cmdSeq)" -ForegroundColor Cyan
+                    $execRes = Invoke-WhitelistCommand $action
+                    $okFlag = [bool]$execRes.ok
+                    $msgText = [string]$execRes.message
+                    $color = if ($okFlag) { "Green" } else { "Red" }
+                    Write-Host "[$(Get-Date -Format 'HH:mm:ss')] 执行结果: $msgText" -ForegroundColor $color
+                    $lastCmdResult = @{
+                        session_id = $cmdSid
+                        seq = $cmdSeq
+                        action = $action
+                        ok = $okFlag
+                        message = $msgText
+                        at = (Get-Date -Format 'HH:mm:ss')
+                    }
+                }
+            }
+        } catch {
+            Write-Host "[$(Get-Date -Format 'HH:mm:ss')] 上报失败（容器休眠或网络抖动，下轮自动重试）: $($_.Exception.Message)" -ForegroundColor Yellow
+        }
+        $nextReportAt = [DateTime]::UtcNow.AddSeconds($pollSec)
+    }
+
+    $nowUtc = [DateTime]::UtcNow
+    if ($script:effectiveEnableStream -and $nowUtc -ge $nextDesiredAt) {
+        Poll-StreamDesired
+        $nextDesiredAt = [DateTime]::UtcNow.AddSeconds(2)
+    }
+
+    $nowUtc = [DateTime]::UtcNow
+    if ($script:effectiveEnableStream -and $script:streamActive -and $nowUtc -ge $nextFrameAt) {
+        $nextFrameAt = $nowUtc.AddMilliseconds($streamFrameIntervalMs)
+        Push-StreamFrame
+    }
+
+    $sleepMs = 150
+    if ($script:effectiveEnableStream -and $script:streamActive) {
+        $msToFrame = ($nextFrameAt - [DateTime]::UtcNow).TotalMilliseconds
+        $sleepMs = [int][math]::Max(20, [math]::Min(120, [math]::Ceiling($msToFrame)))
+    }
+    Start-Sleep -Milliseconds $sleepMs
 }

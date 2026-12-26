@@ -15,7 +15,7 @@
   <meta name="twitter:card" content="summary" />
   <title>AALC 控制台 — A5uk</title>
   <link rel="icon" type="image/svg+xml" href="../favicon.svg" />
-  <link rel="stylesheet" href="../styles.css?v=20261225-2230" />
+  <link rel="stylesheet" href="../styles.css?v=20261226-1301" />
 </head>
 <body data-theme="aalc">
   <a class="skip-link" href="#console-main">跳至控制台内容</a>
@@ -303,17 +303,88 @@
           <div id="autoRescueMsg" class="msg" role="status" aria-live="polite"></div>
         </section>
 
-        <!-- 按需截图 -->
+        <!-- 实时画面播放器 + 按需单帧截图 -->
         <section class="panel" aria-label="按需画面">
           <div class="panel-head">
             <span class="panel-title">
               <span class="station-code" aria-hidden="true">04</span>
               <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="2" y="4" width="20" height="16" rx="2" />
+                <polygon points="10 9 16 12 10 15 10 9" />
+              </svg>
+              <span>实时画面播放器</span>
+            </span>
+            <span id="streamStateMeta" class="panel-meta">待机 · 零流量</span>
+          </div>
+
+          <div id="streamContainer" class="stream-container">
+            <div class="stream-stage">
+              <img id="streamImg" class="stream-img hidden" alt="AALC 实时画面流" decoding="async" />
+              <div id="streamPlaceholder" class="stream-placeholder">
+                <button id="streamBigPlayBtn" type="button" class="stream-big-play" aria-label="开始播放实时画面">
+                  <svg class="icon stream-play-icon" viewBox="0 0 24 24" fill="currentColor" stroke="none" aria-hidden="true">
+                    <polygon points="7 4 20 12 7 20 7 4" />
+                  </svg>
+                </button>
+                <div class="stream-placeholder-title">点击播放实时画面</div>
+                <div class="stream-placeholder-sub">默认零流量 · 单次 120s 自动停 · 全屏持续播放</div>
+              </div>
+              <div id="streamOverlay" class="stream-overlay hidden" role="status" aria-live="polite">
+                <span class="stream-overlay-spinner" aria-hidden="true"></span>
+                <span id="streamOverlayText">等待画面推流…</span>
+              </div>
+            </div>
+
+            <div class="stream-controls">
+              <div class="stream-control-btns">
+                <button id="streamPlayBtn" type="button" class="btn btn-sm btn-primary">
+                  <svg class="icon" viewBox="0 0 24 24" fill="currentColor" stroke="none" aria-hidden="true">
+                    <polygon points="6 4 20 12 6 20 6 4" />
+                  </svg>
+                  <span class="btn-label">播放</span>
+                </button>
+                <button id="streamStopBtn" type="button" class="btn btn-sm btn-danger hidden">
+                  <svg class="icon" viewBox="0 0 24 24" fill="currentColor" stroke="none" aria-hidden="true">
+                    <rect x="6" y="6" width="12" height="12" rx="1.5" />
+                  </svg>
+                  <span class="btn-label">停止</span>
+                </button>
+                <button id="streamFsBtn" type="button" class="btn btn-sm">
+                  <svg id="streamFsIconEnter" class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polyline points="15 3 21 3 21 9" />
+                    <polyline points="9 21 3 21 3 15" />
+                    <line x1="21" y1="3" x2="14" y2="10" />
+                    <line x1="3" y1="21" x2="10" y2="14" />
+                  </svg>
+                  <svg id="streamFsIconExit" class="icon hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polyline points="4 14 10 14 10 20" />
+                    <polyline points="20 10 14 10 14 4" />
+                    <line x1="14" y1="10" x2="21" y2="3" />
+                    <line x1="3" y1="21" x2="10" y2="14" />
+                  </svg>
+                  <span id="streamFsLabel" class="btn-label">全屏</span>
+                </button>
+              </div>
+              <div class="stream-telemetry" aria-live="polite">
+                <span id="streamCountdown" class="stream-pill">待机</span>
+                <span id="streamElapsed" class="stream-pill">已播 00:00</span>
+                <span id="streamFrameAge" class="stream-pill">帧龄 --</span>
+              </div>
+            </div>
+          </div>
+
+          <div id="streamMsg" class="msg" role="status" aria-live="polite"></div>
+
+          <div class="panel-divider" aria-hidden="true"></div>
+
+          <div class="shot-subhead">
+            <span class="shot-subhead-title">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <rect x="3" y="3" width="18" height="18" rx="2" />
                 <circle cx="8.5" cy="8.5" r="1.5" />
                 <polyline points="21 15 16 10 5 21" />
               </svg>
-              <span>画面预览（按需加载）</span>
+              <span>单帧截图（按需加载）</span>
             </span>
             <span id="shotMeta" class="panel-meta">暂无截图</span>
           </div>
@@ -412,6 +483,6 @@
     </footer>
   </div>
 
-  <script src="./aalc.js?v=20261225-2230"></script>
+  <script src="./aalc.js?v=20261226-1301"></script>
 </body>
 </html>
