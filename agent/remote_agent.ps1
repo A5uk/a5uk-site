@@ -11,7 +11,7 @@ if ([Enum]::IsDefined([Net.SecurityProtocolType], "Tls13")) {
 Add-Type -AssemblyName System.Drawing -ErrorAction SilentlyContinue
 Add-Type -AssemblyName System.Windows.Forms -ErrorAction SilentlyContinue
 
-$AgentVersion = "1.3.1"
+$AgentVersion = "1.3.2"
 $AllowedActions = @("start", "stop", "restart_aalc", "rescue_all", "screenshot", "apply_config")
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $SettingsPath = Join-Path $ScriptDir "remote_settings.json"
@@ -198,9 +198,9 @@ function Read-LogTail([string]$Path, [int]$MaxLines = 10) {
                 }
             }
             if ($cleanLines.Count -gt $MaxLines) {
-                return @($cleanLines.GetRange($cleanLines.Count - $MaxLines, $MaxLines))
+                return $cleanLines.GetRange($cleanLines.Count - $MaxLines, $MaxLines).ToArray()
             }
-            return @($cleanLines)
+            return $cleanLines.ToArray()
         } finally { $fs.Dispose() }
     } catch { return @() }
 }
@@ -558,7 +558,15 @@ while ($true) {
 
             $cfgText = Read-SharedText $configPath
             $stats = Parse-ConfigStats -Text $cfgText -TeamId $teamId
-            $configHash = Get-AalcConfigHash -AalcDir $aalcDir -TeamId $teamId
+            $configHash = ""
+            $configSnapshot = [ordered]@{ team_id = $teamId }
+            $availablePresets = @()
+            $availableBackups = @()
+            try {
+                $configHash = Get-AalcConfigHash -AalcDir $aalcDir -TeamId $teamId
+            } catch {
+                Write-Host "[$(Get-Date -Format 'HH:mm:ss')] 配置 hash 计算失败（不影响上报）: $($_.Exception.Message)" -ForegroundColor Yellow
+            }
             $configMtime = ""
             if (Test-Path -LiteralPath $configPath -PathType Leaf) {
                 try {
@@ -566,9 +574,21 @@ while ($true) {
                     $configMtime = $ci.LastWriteTime.ToString("yyyy-MM-dd HH:mm:ss")
                 } catch {}
             }
-            $configSnapshot = Get-AalcConfigSnapshot -Text $cfgText -TeamId $teamId
-            $availablePresets = @(Get-AvailablePresets -PresetsDir $presetsDir)
-            $availableBackups = @(Get-AvailableBackups -BackupsDir $backupsDir -MaxItems 10)
+            try {
+                $configSnapshot = Get-AalcConfigSnapshot -Text $cfgText -TeamId $teamId
+            } catch {
+                Write-Host "[$(Get-Date -Format 'HH:mm:ss')] 配置快照失败（不影响上报）: $($_.Exception.Message)" -ForegroundColor Yellow
+            }
+            try {
+                $availablePresets = @(Get-AvailablePresets -PresetsDir $presetsDir)
+            } catch {
+                Write-Host "[$(Get-Date -Format 'HH:mm:ss')] 预设列表失败（不影响上报）: $($_.Exception.Message)" -ForegroundColor Yellow
+            }
+            try {
+                $availableBackups = @(Get-AvailableBackups -BackupsDir $backupsDir -MaxItems 10)
+            } catch {
+                Write-Host "[$(Get-Date -Format 'HH:mm:ss')] 备份列表失败（不影响上报）: $($_.Exception.Message)" -ForegroundColor Yellow
+            }
 
             $logAgeSec = -1
             $logUpdatedAt = ""
@@ -719,6 +739,7 @@ while ($true) {
             }
         } catch {
             Write-Host "[$(Get-Date -Format 'HH:mm:ss')] 上报失败（容器休眠或网络抖动，下轮自动重试）: $($_.Exception.Message)" -ForegroundColor Yellow
+            Write-Host "  位置: $($_.ScriptStackTrace -replace "`r?`n", ' <- ')" -ForegroundColor DarkYellow
         }
         if ($immediateReport) {
             $nextReportAt = [DateTime]::UtcNow.AddMilliseconds(200)

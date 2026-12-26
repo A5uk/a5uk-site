@@ -276,7 +276,7 @@ function Encode-Utf8PreserveMeta([string]$Text, [bool]$HasBom) {
 
 function Split-YamlLines([string]$Text) {
     $norm = $Text -replace "\r\n", "`n"
-    $parts = @($norm -split "`n", -1)
+    $parts = @($norm -split "`n")
     $trailingNl = $false
     if ($parts.Count -gt 0 -and $parts[$parts.Count - 1] -eq "") {
         $trailingNl = $true
@@ -702,6 +702,8 @@ function Read-NormalizedPreset([string]$PresetsDir, [string]$PresetId) {
 
     $hasGrouped = (
         (Has-ObjectProperty $json "top") -or
+        (Has-ObjectProperty $json "config_top") -or
+        (Has-ObjectProperty $json "config_team") -or
         (Has-ObjectProperty $json "team") -or
         (Has-ObjectProperty $json "theme_pack_weights") -or
         (Has-ObjectProperty $json "top_level") -or
@@ -760,7 +762,7 @@ function Read-NormalizedPreset([string]$PresetsDir, [string]$PresetId) {
 
     if ($hasGrouped) {
         $topGroupName = $null
-        foreach ($cand in @("top", "top_level", "global", "config")) {
+        foreach ($cand in @("top", "config_top", "top_level", "global", "config")) {
             if (Has-ObjectProperty $json $cand) { $topGroupName = $cand; break }
         }
         if ($null -ne $topGroupName) {
@@ -775,7 +777,7 @@ function Read-NormalizedPreset([string]$PresetsDir, [string]$PresetId) {
         }
 
         $teamGroupName = $null
-        foreach ($cand in @("team", "team_level", "team_config")) {
+        foreach ($cand in @("team", "config_team", "team_level", "team_config")) {
             if (Has-ObjectProperty $json $cand) { $teamGroupName = $cand; break }
         }
         if ($null -ne $teamGroupName) {
@@ -805,7 +807,7 @@ function Read-NormalizedPreset([string]$PresetsDir, [string]$PresetId) {
         }
 
         # 记录未识别的顶层分组键（跳过元数据键）
-        $knownGroups = @("top", "top_level", "global", "config", "team", "team_level", "team_config", "theme_pack_weights", "theme_weights", "weights", "theme_pack_weight")
+        $knownGroups = @("top", "config_top", "top_level", "global", "config", "team", "config_team", "team_level", "team_config", "theme_pack_weights", "theme_weights", "weights", "theme_pack_weight")
         foreach ($rk in (Get-ObjectPropertyNames $json)) {
             if ($script:PresetMetaKeys -ccontains $rk -or $knownGroups -ccontains $rk) { continue }
             $skipped.Add("$(Sanitize-ConfigText $rk 40)")
@@ -847,7 +849,7 @@ function Read-NormalizedPreset([string]$PresetsDir, [string]$PresetId) {
         top                     = $topNorm
         team                    = $teamNorm
         theme_pack_weights      = $weightsNorm
-        skipped_keys            = @($skipped)
+        skipped_keys            = $skipped.ToArray()
         has_hard_mirror_warning = $hasHardWarn
         has_weekly_warning      = $hasWeeklyWarn
         has_starlight_warning   = $hasStarlightWarn
@@ -872,7 +874,7 @@ function Get-AvailablePresets([string]$PresetsDir) {
             })
         }
     }
-    return @($out)
+    return $out.ToArray()
 }
 
 function Get-AvailableBackups([string]$BackupsDir, [int]$MaxItems = 10) {
@@ -921,7 +923,7 @@ function Get-AvailableBackups([string]$BackupsDir, [int]$MaxItems = 10) {
             $out.Add($entry)
         }
     } catch {}
-    return @($out)
+    return $out.ToArray()
 }
 
 function Count-DuplicateTopKeys([string[]]$Lines) {
@@ -1132,6 +1134,9 @@ function Patch-ConfigYamlText([string]$OriginalText, [string]$TeamId, $TopPatch,
                                 $lines.RemoveRange($parsed.item_start, $oldCount)
                             }
                             $lines.InsertRange($parsed.item_start, [string[]]$replacement.ToArray())
+                            for ($rj = 0; $rj -lt $replacement.Count; $rj++) {
+                                [void]$patchedTopLineIndices.Add($parsed.item_start + $rj)
+                            }
                             if ($replacement.Count -ne $oldCount) {
                                 $hasBlockLengthChange = $true
                             }
@@ -1164,7 +1169,7 @@ function Patch-ConfigYamlText([string]$OriginalText, [string]$TeamId, $TopPatch,
                 if (-not $patchedTopLineIndices.Contains($i)) {
                     return @{ ok = $false; error = "补丁预检失败：检测到非目标行被修改" }
                 }
-                if ($patchedLines[$i] -match ':\s*(True|False)(\s+#.*)?$') {
+                if ($patchedLines[$i] -cmatch ':\s*(True|False)(\s+#.*)?$') {
                     return @{ ok = $false; error = "补丁预检失败：布尔值必须为小写 true/false" }
                 }
             }
@@ -1197,8 +1202,8 @@ function Patch-ConfigYamlText([string]$OriginalText, [string]$TeamId, $TopPatch,
         ok           = $true
         patched_text = $patchedText
         changed      = ($diff.Count -gt 0)
-        diff         = @($diff)
-        skipped_keys = @($skipped)
+        diff         = $diff.ToArray()
+        skipped_keys = $skipped.ToArray()
     }
 }
 
@@ -1273,8 +1278,8 @@ function Patch-ThemeWeightsYamlText([string]$OriginalText, $WeightPatch, [string
         ok           = $true
         patched_text = $patchedText
         changed      = ($diff.Count -gt 0)
-        diff         = @($diff)
-        skipped_keys = @($skipped)
+        diff         = $diff.ToArray()
+        skipped_keys = $skipped.ToArray()
     }
 }
 
@@ -1596,14 +1601,14 @@ function Invoke-ApplyConfigCommand {
             new_cfg     = $newCfgBytes
             old_wt      = $wtBytes
             new_wt      = $newWtBytes
-            diff        = @($combinedDiff)
+            diff        = $combinedDiff.ToArray()
             skipped     = @($combinedSkip | Select-Object -Unique)
         }
     }
 
     $plan = & $computePatch
     if (-not $plan.ok) {
-        return (& $finish $false "VALIDATION_FAILED" $plan.error $dryRun $applyMode $presetId $mirrorCount ([string]$plan.old_hash) "" "" @() @($allSkipped))
+        return (& $finish $false "VALIDATION_FAILED" $plan.error $dryRun $applyMode $presetId $mirrorCount ([string]$plan.old_hash) "" "" @() $allSkipped.ToArray())
     }
 
     if (-not [string]::IsNullOrEmpty($expectedHash) -and $plan.old_hash -cne $expectedHash) {
@@ -1663,7 +1668,7 @@ function Invoke-ApplyConfigCommand {
         $plan = & $computePatch
         if (-not $plan.ok) {
             $extra = if ($stoppedAalc) { "（AALC 保持停止，请核对）" } else { "" }
-            return (& $finish $false "VALIDATION_FAILED" ($plan.error + $extra) $false $applyMode $presetId $mirrorCount ([string]$plan.old_hash) "" "" @() @($allSkipped))
+            return (& $finish $false "VALIDATION_FAILED" ($plan.error + $extra) $false $applyMode $presetId $mirrorCount ([string]$plan.old_hash) "" "" @() $allSkipped.ToArray())
         }
         if ($plan.old_hash -cne $expectedHash) {
             $extra = if ($stoppedAalc) { "（AALC 保持停止，请刷新核对）" } else { "" }
